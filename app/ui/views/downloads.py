@@ -232,7 +232,7 @@ class DownloadsView(ctk.CTkFrame):
         except Exception:
             pass
 
-    def refresh_profiles(self):
+    def refresh_profiles(self, preferred: str | None = None):
         """Recarga las opciones del menu manteniendo una seleccion valida."""
         names = self.app.profile_store.list_names()
         if not names:
@@ -243,7 +243,9 @@ class DownloadsView(ctk.CTkFrame):
         except Exception:
             return
         default = self.app.config_store.get().default_profile
-        if current in names:
+        if preferred in names:
+            chosen = preferred
+        elif current in names:
             chosen = current
         elif default in names:
             chosen = default

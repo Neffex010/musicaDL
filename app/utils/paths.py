@@ -12,6 +12,22 @@ def base_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent
 
 
+def resource_dir() -> Path:
+    """Carpeta de recursos empaquetados (assets, temas...).
+
+    Con PyInstaller los ``datas`` viven en ``_MEIPASS`` (``_internal`` en
+    modo carpeta), no junto al .exe.
+    """
+    bundled = getattr(sys, "_MEIPASS", None)
+    if bundled:
+        return Path(bundled)
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def resource_path(*parts: str) -> Path:
+    return resource_dir().joinpath(*parts)
+
+
 def data_dir() -> Path:
     p = base_dir() / "data"
     p.mkdir(parents=True, exist_ok=True)

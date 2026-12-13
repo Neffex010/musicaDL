@@ -3,7 +3,9 @@
 Intenta, en este orden:
 1. ``win10toast`` (si esta instalado).
 2. Un toast nativo de Windows 10/11 mediante PowerShell + Windows.UI.Notifications.
-3. Un MessageBox nativo de Windows como ultimo recurso.
+
+Si ninguno funciona se ignora en silencio: nunca se abre un cuadro modal
+por una notificacion.
 
 La funcion ``notify`` no bloquea: el trabajo se hace en un hilo daemon.
 """
@@ -31,9 +33,7 @@ def _notify_worker(title: str, message: str) -> None:
         return
     if _try_win10toast(title, message):
         return
-    if _try_powershell_toast(title, message):
-        return
-    _fallback_messagebox(title, message)
+    _try_powershell_toast(title, message)
 
 
 def _try_win10toast(title: str, message: str) -> bool:
@@ -92,16 +92,3 @@ def _try_powershell_toast(title: str, message: str) -> bool:
         return proc.returncode == 0
     except Exception:
         return False
-
-
-def _fallback_messagebox(title: str, message: str) -> None:
-    try:
-        import ctypes
-
-        MB_ICONINFORMATION = 0x40
-        MB_SETFOREGROUND = 0x10000
-        ctypes.windll.user32.MessageBoxW(
-            0, message, title, MB_ICONINFORMATION | MB_SETFOREGROUND
-        )
-    except Exception:
-        pass

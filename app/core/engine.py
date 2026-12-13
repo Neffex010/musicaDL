@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
@@ -131,6 +132,7 @@ class Engine:
 
         last_output: Path | None = None
         out_dir = Path(profile.output_dir) if profile.output_dir else None
+        started_at = time.time()
         # yt-dlp mezcla stderr en stdout; guardamos las ultimas lineas utiles.
         tail: deque[str] = deque(maxlen=80)
 
@@ -144,12 +146,14 @@ class Engine:
                 line = line.rstrip()
                 if not line:
                     continue
-                if line.startswith("[download]") and "Destination:" in line:
-                    m = re.search(r"Destination:\s*(.+)$", line)
-                    if m:
-                        last_output = Path(m.group(1))
-                elif line.startswith("[download]"):
-                    progress(_parse_dl_progress(line))
+                if line.startswith("[download]"):
+                    path = _parse_download_path(line)
+                    if path is not None:
+                        last_output = path
+                    if "has already been downloaded" in line:
+                        progress({"phase": "descargando", "percent": 100.0})
+                    elif path is None:
+                        progress(_parse_dl_progress(line))
                 elif line.startswith(("[Merger]", "[ExtractAudio]", "[Metadata]", "[Thumbnails]")):
                     progress({"phase": "procesando", "msg": line})
                 else:
@@ -158,6 +162,10 @@ class Engine:
 
         t = threading.Thread(target=reader, daemon=True)
         t.start()
+        # La cancelacion no depende de que yt-dlp escriba una linea.
+        threading.Thread(
+            target=_terminate_on_cancel, args=(proc, cancel), daemon=True
+        ).start()
         proc.wait()
         t.join()
 
@@ -188,9 +196,18 @@ class Engine:
             if converted.exists():
                 found = converted
         if found is None and out_dir and out_dir.exists():
-            files = sorted(out_dir.rglob("*"),
-                           key=lambda p: p.stat().st_mtime, reverse=True)
-            found = next((f for f in files if f.is_file()), None)
+            # Solo aceptamos un unico archivo nuevo. Con dos descargas en
+            # paralelo, elegir "el mas reciente" puede abrir la cancion de
+            # otra tarea.
+            candidates: list[Path] = []
+            for f in out_dir.rglob("*"):
+                try:
+                    if f.is_file() and f.stat().st_mtime >= started_at - 2:
+                        candidates.append(f)
+                except OSError:
+                    continue
+            if len(candidates) == 1:
+                found = candidates[0]
 
         return TaskResult(ok=True, path=found)
 
@@ -259,6 +276,44 @@ class Engine:
             cmd += ["--geo-bypass-country", p.geo_bypass_country]
         cmd.append(url)
         return cmd
+
+
+def _parse_download_path(line: str) -> Path | None:
+    """Ruta final que anuncia yt-dlp en sus lineas ``[download]``.
+
+    Cubre el destino antes de convertir y el caso "ya estaba descargado",
+    donde yt-dlp no dispara ``after_move``.
+    """
+    if "Destination:" in line:
+        m = re.search(r"Destination:\s*(.+)$", line)
+        if m:
+            return Path(m.group(1).strip().strip('"'))
+    if "has already been downloaded" in line:
+        m = re.search(
+            r"^\[download\]\s+(.+?)\s+has already been downloaded", line
+        )
+        if m:
+            return Path(m.group(1).strip().strip('"'))
+    return None
+
+
+def _terminate_on_cancel(proc: subprocess.Popen, cancel: threading.Event) -> None:
+    """Termina yt-dlp/ffmpeg en cuanto se cancela, aunque no imprima nada."""
+    while proc.poll() is None:
+        if not cancel.wait(0.2):
+            continue
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=1.5)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        return
 
 
 def _read_recorded_path(path: Path) -> Path | None:

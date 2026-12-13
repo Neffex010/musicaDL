@@ -1,12 +1,12 @@
 {
-  "version": "2.2.0",
+  "version": "2.2.1",
   "channel": "stable",
-  "published_at": "2026-12-10T17:10:08+00:00",
-  "changelog": "Interfaz cálida con letras grandes.\nCola con detalle de errores y reintentos.\nActualizaciones más seguras (HTTPS y SHA256).\nRegistro rotativo y avisos de fallos inesperados.",
+  "published_at": "2026-12-13T02:55:18+00:00",
+  "changelog": "- La ventana ya usa el icono de MusicaDL dentro del ejecutable.\n- El desplegable de perfiles se sincroniza al crear, renombrar, duplicar o borrar uno.\n- Aviso real al salir de Perfiles con cambios sin guardar.\n- \"Abrir\" ya no puede abrir otra cancion cuando hay varias descargas en paralelo.\n- La Biblioteca escanea y dibuja en segundo plano: la ventana no se congela.\n- Si el toast de Windows falla, la notificacion se ignora (sin cuadro modal).\n- Al cerrar la app se terminan siempre las descargas en curso.\n- \"Actualizar motores ahora\" descarga solo lo que falta, no todo.",
   "downloads": {
     "windows-x64": {
-      "url": "https://github.com/Neffex010/musicaDL/releases/download/v2.2.0/MusicaDL-2.2.0.zip",
-      "sha256": "4f71a47f9200fd0320f47b1a2c605063d5bba4321c1f0a6688aa0241e15cae95"
+      "url": "https://github.com/Neffex010/musicaDL/releases/download/v2.2.1/MusicaDL-2.2.1.zip",
+      "sha256": "d7a0969999e7208f9425294c4e6a68815fe88ed086935ce53d6c3d380036141a"
     }
   },
   "engines": {

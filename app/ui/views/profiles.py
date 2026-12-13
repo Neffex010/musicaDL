@@ -14,6 +14,8 @@ class ProfilesView(ctk.CTkFrame):
         super().__init__(parent, fg_color=COLORS["bg"])
         self.app = app
         self.current: DownloadProfile | None = None
+        # Copia del formulario al abrirlo, para saber si hay cambios sin guardar.
+        self._snapshot: DownloadProfile | None = None
         self._build()
         self._refresh_list()
 
@@ -118,6 +120,7 @@ class ProfilesView(ctk.CTkFrame):
         self.current = new
         self._refresh_list()
         self._build_editor()
+        self._refresh_downloads_menu(new.name)
 
     def _build_empty_editor(self):
         for w in self.editor.winfo_children():
@@ -384,6 +387,8 @@ class ProfilesView(ctk.CTkFrame):
             command=self._set_default,
         ).pack(side="left", padx=4)
 
+        self._snapshot = self._collect()
+
     def _collect(self) -> DownloadProfile | None:
         if not self.current:
             return None
@@ -416,7 +421,28 @@ class ProfilesView(ctk.CTkFrame):
             self.app.profile_store.remove(old_name)
         self.app.profile_store.add(p)
         self.current = p
+        self._snapshot = deepcopy(p)
         self._refresh_list()
+        self._refresh_downloads_menu(p.name)
+
+    def is_dirty(self) -> bool:
+        """True si el formulario difiere de lo guardado al abrirlo."""
+        if self.current is None or self._snapshot is None:
+            return False
+        try:
+            p = self._collect()
+        except Exception:
+            return False
+        return p is not None and p != self._snapshot
+
+    def _refresh_downloads_menu(self, preferred: str | None = None):
+        """Sincroniza el desplegable de Descargas tras editar perfiles."""
+        refresh = getattr(self.app, "refresh_profile_menus", None)
+        if callable(refresh):
+            try:
+                refresh(preferred)
+            except Exception:
+                pass
 
     def _duplicate(self):
         p = self._collect()
@@ -434,6 +460,7 @@ class ProfilesView(ctk.CTkFrame):
         self.current = p
         self._refresh_list()
         self._build_editor()
+        self._refresh_downloads_menu(p.name)
 
     def _delete(self):
         if not self.current:
@@ -446,8 +473,10 @@ class ProfilesView(ctk.CTkFrame):
             return
         self.app.profile_store.remove(self.current.name)
         self.current = None
+        self._snapshot = None
         self._refresh_list()
         self._build_empty_editor()
+        self._refresh_downloads_menu()
 
     def _set_default(self):
         if not self.current:
@@ -459,3 +488,4 @@ class ProfilesView(ctk.CTkFrame):
             "Perfil predeterminado",
             f"'{self.current.name}' es ahora el perfil por defecto.",
         )
+        self._refresh_downloads_menu(self.current.name)

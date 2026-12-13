@@ -17,7 +17,7 @@ from app.ui.views.library import LibraryView
 from app.ui.views.profiles import ProfilesView
 from app.ui.views.settings import SettingsView
 from app.updater import Updater
-from app.utils.paths import base_dir
+from app.utils.paths import resource_path
 
 ENGINE_CHECK_INTERVAL = timedelta(hours=24)
 
@@ -104,7 +104,7 @@ class MainWindow(ctk.CTk):
 
     def _apply_icon(self):
         for name in ("icon.ico", "icon.png"):
-            path = base_dir() / "assets" / name
+            path = resource_path("assets", name)
             if not path.exists():
                 continue
             try:
@@ -309,12 +309,12 @@ class MainWindow(ctk.CTk):
             except Exception:
                 pass
 
-    def refresh_profile_menus(self):
+    def refresh_profile_menus(self, preferred: str | None = None):
         """Sincroniza los desplegables de perfiles tras editarlos."""
         view = self.views.get("downloads")
         if view is not None and hasattr(view, "refresh_profiles"):
             try:
-                view.refresh_profiles()
+                view.refresh_profiles(preferred)
             except Exception:
                 pass
 

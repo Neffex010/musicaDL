@@ -284,7 +284,7 @@ class SettingsView(ctk.CTkFrame):
 
         def work():
             try:
-                res = self.app.updater.update_all_engines()
+                res = self.app.updater.update_engines_if_needed()
                 msg = "  |  ".join(f"{k}: {v}" for k, v in res.items())
             except Exception as e:
                 msg = f"Error: {e}"
