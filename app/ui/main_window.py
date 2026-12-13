@@ -11,7 +11,10 @@ from app.config import ConfigStore
 from app.core.engine import Engine
 from app.core.profiles import ProfileStore
 from app.core.queue import DownloadQueue, Status
-from app.ui.theme import COLORS, FONT, FONT_TITLE, FONT_SMALL, THEME_PATH
+from app.ui.theme import (
+    COLORS, FONT, FONT_TITLE, FONT_SMALL, THEME_PATH,
+    FONT_NAV, FONT_NAV_ACTIVE, FONT_SUBTITLE, FONT_BADGE,
+)
 from app.ui.views.downloads import DownloadsView
 from app.ui.views.library import LibraryView
 from app.ui.views.profiles import ProfilesView
@@ -125,22 +128,30 @@ class MainWindow(ctk.CTk):
 
     # ----------------------------------------------------------------- UI
     def _build_sidebar(self):
-        self.sidebar = ctk.CTkFrame(self, width=252, fg_color=COLORS["surface"],
+        self.sidebar = ctk.CTkFrame(self, width=268, fg_color=COLORS["surface"],
                                     corner_radius=0)
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
 
         logo = ctk.CTkFrame(self.sidebar, fg_color="transparent")
-        logo.pack(fill="x", padx=20, pady=(28, 20))
+        logo.pack(fill="x", padx=22, pady=(30, 18))
         ctk.CTkLabel(logo, text="MusicaDL",
                      font=FONT_TITLE, text_color=COLORS["primary"]).pack(anchor="w")
-        ctk.CTkLabel(logo, text=f"v{__version__} | {__channel__}",
-                     font=FONT_SMALL, text_color=COLORS["text_dim"]).pack(anchor="w")
+        ctk.CTkLabel(logo, text="Tu música, en orden",
+                     font=FONT_SUBTITLE,
+                     text_color=COLORS["text_dim"]).pack(anchor="w", pady=(2, 0))
+        ctk.CTkLabel(
+            logo, text=f"v{__version__}  ·  {__channel__}",
+            font=FONT_BADGE, text_color=COLORS["text_dim"],
+            fg_color=COLORS["surface2"], corner_radius=6,
+        ).pack(anchor="w", pady=(10, 0), ipadx=8, ipady=3)
 
-        ctk.CTkFrame(self.sidebar, height=1, fg_color=COLORS["border"]).pack(
-            fill="x", padx=20, pady=(0, 18))
+        ctk.CTkFrame(self.sidebar, height=1,
+                     fg_color=COLORS["border_soft"]).pack(
+            fill="x", padx=22, pady=(0, 14))
 
         self.nav_buttons: dict[str, ctk.CTkButton] = {}
+        self.nav_bars: dict[str, ctk.CTkFrame] = {}
         items = [
             ("downloads", "Descargas"),
             ("library",   "Biblioteca"),
@@ -148,31 +159,48 @@ class MainWindow(ctk.CTk):
             ("settings",  "Ajustes"),
         ]
         for key, label in items:
+            item = ctk.CTkFrame(self.sidebar, fg_color="transparent")
+            item.pack(fill="x", padx=12, pady=2)
+            bar = ctk.CTkFrame(item, width=3, fg_color="transparent",
+                               corner_radius=2)
+            bar.pack(side="left", fill="y", padx=(0, 5), pady=9)
             btn = ctk.CTkButton(
-                self.sidebar, text=label, anchor="w",
-                fg_color="transparent", text_color=COLORS["text"],
+                item, text=label, anchor="w",
+                fg_color="transparent", text_color=COLORS["text_dim"],
                 hover_color=COLORS["surface2"],
                 command=lambda k=key: self.show_view(k),
-                font=FONT, height=44, corner_radius=9,
+                font=FONT_NAV, height=42, corner_radius=8,
             )
-            btn.pack(fill="x", padx=14, pady=3)
+            btn.pack(side="left", fill="x", expand=True)
             self.nav_buttons[key] = btn
+            self.nav_bars[key] = bar
 
         spacer = ctk.CTkFrame(self.sidebar, fg_color="transparent")
         spacer.pack(fill="both", expand=True)
 
         engines_box = ctk.CTkFrame(self.sidebar, fg_color=COLORS["surface2"],
-                                   corner_radius=9)
-        engines_box.pack(fill="x", padx=14, pady=(0, 14))
-        ctk.CTkLabel(engines_box, text="Motores",
-                     font=FONT_SMALL, text_color=COLORS["text_dim"]).pack(
-            anchor="w", padx=12, pady=(10, 2))
+                                   corner_radius=10)
+        engines_box.pack(fill="x", padx=14, pady=(0, 12))
+        head = ctk.CTkFrame(engines_box, fg_color="transparent")
+        head.pack(fill="x", padx=12, pady=(10, 2))
+        self.engines_dot = ctk.CTkLabel(
+            head, text="●", width=12, font=("Segoe UI", 10),
+            text_color=COLORS["text_faint"],
+        )
+        self.engines_dot.pack(side="left", padx=(0, 6))
+        ctk.CTkLabel(head, text="Motores", font=FONT_SMALL,
+                     text_color=COLORS["text_dim"]).pack(side="left")
         self.engines_status = ctk.CTkLabel(
             engines_box, text="verificando...",
             font=FONT_SMALL, text_color=COLORS["text"], justify="left"
         )
         self.engines_status.pack(anchor="w", padx=12, pady=(0, 10))
         self.after(300, self._refresh_engines_status)
+
+        ctk.CTkLabel(
+            self.sidebar, text="Ctrl+F buscar  ·  Ctrl+L limpiar",
+            font=("Segoe UI", 10), text_color=COLORS["text_faint"],
+        ).pack(anchor="w", padx=22, pady=(0, 16))
 
     def _build_content(self):
         self.content = ctk.CTkFrame(self, fg_color=COLORS["bg"], corner_radius=0)
@@ -184,14 +212,20 @@ class MainWindow(ctk.CTk):
             v.pack_forget()
         if name not in self.views:
             self.views[name] = self._create_view(name)
-        self.views[name].pack(fill="both", expand=True, padx=20, pady=20)
+        self.views[name].pack(fill="both", expand=True, padx=22, pady=22)
         for k, b in self.nav_buttons.items():
             selected = k == name
             b.configure(
-                fg_color=COLORS["primary"] if selected else "transparent",
-                hover_color=COLORS["primary_h"] if selected else COLORS["surface2"],
-                text_color=COLORS["on_primary"] if selected else COLORS["text"],
+                fg_color=COLORS["surface2"] if selected else "transparent",
+                hover_color=COLORS["surface2"],
+                text_color=COLORS["primary"] if selected else COLORS["text_dim"],
+                font=FONT_NAV_ACTIVE if selected else FONT_NAV,
             )
+            bar = self.nav_bars.get(k)
+            if bar is not None:
+                bar.configure(
+                    fg_color=COLORS["primary"] if selected else "transparent"
+                )
 
     def _create_view(self, name: str) -> ctk.CTkFrame:
         return {
@@ -205,7 +239,14 @@ class MainWindow(ctk.CTk):
         v = self.engine.get_versions()
         txt = f"yt-dlp: {v.get('yt-dlp', '?')}\nffmpeg: {v.get('ffmpeg', '?')}"
         try:
+            ready = self.engine.is_ready()[0]
+        except Exception:
+            ready = False
+        try:
             self.engines_status.configure(text=txt)
+            self.engines_dot.configure(
+                text_color=COLORS["success"] if ready else COLORS["warning"]
+            )
         except Exception:
             return
         self.after(5000, self._refresh_engines_status)

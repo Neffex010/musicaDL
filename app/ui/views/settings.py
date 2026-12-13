@@ -10,6 +10,7 @@ import customtkinter as ctk
 
 from app.ui.theme import (
     COLORS, FONT, FONT_BOLD, FONT_SMALL, FONT_SECTION, FONT_HEADER,
+    FONT_SUBTITLE,
 )
 from app.ui.widgets.dialogs import show_error, show_info
 from app.utils import protocol
@@ -24,9 +25,15 @@ class SettingsView(ctk.CTkFrame):
     def _build(self):
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x", pady=(0, 16))
-        ctk.CTkLabel(header, text="Ajustes",
+        title_box = ctk.CTkFrame(header, fg_color="transparent")
+        title_box.pack(side="left")
+        ctk.CTkLabel(title_box, text="Ajustes",
                      font=FONT_HEADER,
-                     text_color=COLORS["text"]).pack(side="left")
+                     text_color=COLORS["text"]).pack(anchor="w")
+        ctk.CTkLabel(title_box,
+                     text="Ajusta la app a tu forma de escuchar.",
+                     font=FONT_SUBTITLE,
+                     text_color=COLORS["text_dim"]).pack(anchor="w", pady=(2, 0))
 
         scroll = ctk.CTkScrollableFrame(self, fg_color=COLORS["bg"])
         scroll.pack(fill="both", expand=True)
@@ -43,7 +50,7 @@ class SettingsView(ctk.CTkFrame):
         retry_value = str(cfg.retry_attempts)
         if retry_value not in retry_choices:
             retry_choices.append(retry_value)
-        self._check_row("Reintentar fallos automaticamente:", cfg.auto_retry,
+        self._check_row("Reintentar fallos automáticamente:", cfg.auto_retry,
                         self._set_auto_retry)
         self._option_row("Reintentos:", retry_choices, retry_value,
                          lambda v: self._set_retry_attempts(int(v)))
@@ -59,7 +66,7 @@ class SettingsView(ctk.CTkFrame):
                        if cfg.speed_limit_kbps > 0 else "Sin limite")
         if speed_value not in speed_choices:
             speed_choices.append(speed_value)
-        self._option_row("Limite de velocidad (KB/s):", speed_choices,
+        self._option_row("Límite de velocidad (KB/s):", speed_choices,
                          speed_value, self._set_speed_limit)
         self._check_row("Abrir carpeta al terminar:", cfg.open_folder_on_finish,
                         lambda v: self.app.config_store.update(open_folder_on_finish=v))
@@ -77,17 +84,18 @@ class SettingsView(ctk.CTkFrame):
                         lambda v: self.app.config_store.update(auto_update_engines=v))
         self.manifest_entry = self._entry_row(
             "URL del manifiesto:", cfg.manifest_url, self._set_manifest,
-            placeholder="Vacio = manifiesto oficial",
+            placeholder="Vacío = manifiesto oficial",
         )
 
-        self.engine_status = ctk.CTkLabel(scroll, text="", font=FONT_SMALL,
+        self.engine_status = ctk.CTkLabel(self._row_parent, text="",
+                                          font=FONT_SMALL,
                                           text_color=COLORS["text_dim"],
                                           wraplength=680, justify="left")
-        self.engine_status.pack(anchor="w", padx=24, pady=(6, 8))
+        self.engine_status.pack(anchor="w", padx=16, pady=(6, 8))
 
-        btns = ctk.CTkFrame(scroll, fg_color="transparent")
-        btns.pack(fill="x", padx=24, pady=(0, 12))
-        ctk.CTkButton(btns, text="Comprobar actualizacion de la app",
+        btns = ctk.CTkFrame(self._row_parent, fg_color="transparent")
+        btns.pack(fill="x", padx=16, pady=(0, 14))
+        ctk.CTkButton(btns, text="Comprobar actualización de la app",
                       width=280, height=40,
                       fg_color=COLORS["surface2"], hover_color=COLORS["border"],
                       font=FONT, command=self._check_app).pack(side="left", padx=(0, 8))
@@ -108,10 +116,10 @@ class SettingsView(ctk.CTkFrame):
 
         self._section("Acerca de")
         from app import __version__, __channel__
-        ctk.CTkLabel(scroll, text=f"MusicaDL v{__version__} ({__channel__})",
-                     font=FONT, text_color=COLORS["text"]).pack(anchor="w", padx=24, pady=4)
-        ctk.CTkLabel(scroll, text="Motor: yt-dlp + ffmpeg",
-                     font=FONT_SMALL, text_color=COLORS["text_dim"]).pack(anchor="w", padx=24)
+        ctk.CTkLabel(self._row_parent, text=f"MusicaDL v{__version__} ({__channel__})",
+                     font=FONT, text_color=COLORS["text"]).pack(anchor="w", padx=16, pady=4)
+        ctk.CTkLabel(self._row_parent, text="Motor: yt-dlp + ffmpeg",
+                     font=FONT_SMALL, text_color=COLORS["text_dim"]).pack(anchor="w", padx=16, pady=(0, 12))
         self._refresh_versions()
 
     # ----------------------------------------------------------- protocolo
@@ -138,10 +146,10 @@ class SettingsView(ctk.CTkFrame):
         self.btn_unprotocol.pack(side="left")
 
         self.protocol_status = ctk.CTkLabel(
-            self.scroll, text="", font=FONT_SMALL,
+            self._row_parent, text="", font=FONT_SMALL,
             text_color=COLORS["text_dim"], wraplength=720, justify="left",
         )
-        self.protocol_status.pack(anchor="w", padx=24, pady=(0, 8))
+        self.protocol_status.pack(anchor="w", padx=16, pady=(0, 12))
         self._refresh_protocol()
 
     def _refresh_protocol(self):
@@ -167,36 +175,48 @@ class SettingsView(ctk.CTkFrame):
             protocol.register()
         except Exception as e:
             show_error(self, "No se pudo registrar",
-                       f"Windows rechazo el registro del protocolo:\n{e}")
+                       f"Windows rechazó el registro del protocolo:\n{e}")
             return
         self._refresh_protocol()
         show_info(self, "Protocolo registrado",
-                  "Los enlaces musicaDL:// abriran MusicaDL.")
+                  "Los enlaces musicaDL:// abrirán MusicaDL.")
 
     def _unregister_protocol(self):
         try:
             removed = protocol.unregister()
         except Exception as e:
             show_error(self, "No se pudo quitar",
-                       f"Windows rechazo la operacion:\n{e}")
+                       f"Windows rechazó la operación:\n{e}")
             return
         self._refresh_protocol()
         if removed:
             show_info(self, "Protocolo eliminado",
-                      "MusicaDL ya no abrira enlaces musicaDL://.")
+                      "MusicaDL ya no abrirá enlaces musicaDL://.")
         else:
             show_info(self, "Sin cambios",
                       "El protocolo no estaba registrado.")
 
     # ------------------------------------------------------------ bloques
     def _section(self, title: str):
-        ctk.CTkLabel(self.scroll, text=title, font=FONT_SECTION,
-                     text_color=COLORS["primary"]).pack(anchor="w", padx=20, pady=(20, 8))
-        ctk.CTkFrame(self.scroll, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=20)
+        card = ctk.CTkFrame(
+            self.scroll, fg_color=COLORS["surface"], corner_radius=14,
+            border_width=1, border_color=COLORS["border_soft"],
+        )
+        card.pack(fill="x", padx=2, pady=(0, 12))
+        head = ctk.CTkFrame(card, fg_color="transparent")
+        head.pack(fill="x", padx=16, pady=(12, 8))
+        ctk.CTkFrame(head, width=3, height=16, fg_color=COLORS["primary"],
+                     corner_radius=2).pack(side="left", padx=(0, 8))
+        ctk.CTkLabel(head, text=title, font=FONT_SECTION,
+                     text_color=COLORS["primary"]).pack(side="left")
+        ctk.CTkFrame(card, height=1,
+                     fg_color=COLORS["border_soft"]).pack(fill="x", padx=16)
+        self._row_parent = card
 
     def _row(self) -> ctk.CTkFrame:
-        row = ctk.CTkFrame(self.scroll, fg_color="transparent")
-        row.pack(fill="x", padx=24, pady=8)
+        parent = getattr(self, "_row_parent", self.scroll)
+        row = ctk.CTkFrame(parent, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=7)
         return row
 
     def _check_row(self, label: str, value: bool, cb):
@@ -298,7 +318,7 @@ class SettingsView(ctk.CTkFrame):
     def _check_app(self):
         # Guarda lo escrito aunque el campo no haya perdido el foco.
         self._set_manifest(self.manifest_entry.get())
-        self.engine_status.configure(text="Buscando actualizacion...")
+        self.engine_status.configure(text="Buscando actualización...")
 
         def work():
             info = self.app.updater.check_app_update()
@@ -316,7 +336,7 @@ class SettingsView(ctk.CTkFrame):
                                f"actualizaciones:\n{error}")
                 else:
                     self.engine_status.configure(
-                        text="Estas en la ultima version.")
+                        text="Estás en la última versión.")
 
             self.after(0, apply)
 

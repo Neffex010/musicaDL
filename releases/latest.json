@@ -1,12 +1,12 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.0",
   "channel": "stable",
-  "published_at": "2026-12-13T21:38:08+00:00",
-  "changelog": "- Reintento automático de descargas fallidas por causas temporales (red, cortes, timeouts).\n- La tarjeta muestra el reintento en curso con un botón \"Ahora\" para no esperar.\n- Reintentos y espera configurables en Ajustes; los errores permanentes no se reintentan.\n- Límite de velocidad global en Ajustes (0 = sin límite); si está activo, manda sobre el del perfil.\n- La Biblioteca permite abrir la carpeta de cada archivo y borrarlo con confirmación.\n- Los ajustes nuevos se guardan y las configuraciones anteriores siguen funcionando.",
+  "published_at": "2026-12-13T22:02:13+00:00",
+  "changelog": "- Rediseño visual completo de la interfaz, manteniendo la paleta cálida y las letras grandes.\n- Navegación lateral con acento en la vista activa, subtítulo y chip de versión.\n- Caja de motores con punto de estado (verde si están listos, ámbar si falta algo).\n- Cabeceras con subtítulo y contador tipo píldora en Descargas y Biblioteca.\n- Descargas: tarjeta de bienvenida, tarjetas con borde, punto de estado por tarea y botón Cancelar más claro.\n- Biblioteca: chip de formato por archivo, contador en la cabecera y estado vacío cuidado.\n- Ajustes: secciones en tarjetas con acento y textos revisados.\n- Perfiles: selección visual en la lista, perfil predeterminado marcado y diálogos propios de la app.\n- El contador de Descargas resalta cuando hay tareas activas.\n- Se conservan reintentos automáticos, límite de velocidad y acciones de la Biblioteca.",
   "downloads": {
     "windows-x64": {
-      "url": "https://github.com/Neffex010/musicaDL/releases/download/v2.4.0/MusicaDL-2.4.0.zip",
-      "sha256": "54aacee56d2fbd84e53fbab6cee32f4960a79d1a765b5e9de7c2f0c774f3bea6"
+      "url": "https://github.com/Neffex010/musicaDL/releases/download/v2.5.0/MusicaDL-2.5.0.zip",
+      "sha256": "045808494bead6adebdc3cb3813c0b4edf9146c15130bc22a91a154c9b53df03"
     }
   },
   "engines": {

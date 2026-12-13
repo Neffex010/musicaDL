@@ -11,7 +11,10 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from urllib.parse import urlparse
 
-from app.ui.theme import COLORS, FONT, FONT_SMALL, FONT_BOLD, FONT_HEADER
+from app.ui.theme import (
+    COLORS, FONT, FONT_SMALL, FONT_BOLD, FONT_HEADER,
+    FONT_SUBTITLE, FONT_PILL,
+)
 from app.core.queue import Task, Status
 from app.ui.widgets.dialogs import show_details, show_error, show_info
 from app.utils.paths import cache_dir
@@ -64,15 +67,27 @@ class DownloadsView(ctk.CTkFrame):
     def _build(self):
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x", pady=(0, 16))
-        ctk.CTkLabel(header, text="Descargas",
+        title_box = ctk.CTkFrame(header, fg_color="transparent")
+        title_box.pack(side="left")
+        ctk.CTkLabel(title_box, text="Descargas",
                      font=FONT_HEADER,
-                     text_color=COLORS["text"]).pack(side="left")
+                     text_color=COLORS["text"]).pack(anchor="w")
+        ctk.CTkLabel(title_box, text="Pega un enlace, elige el perfil y listo.",
+                     font=FONT_SUBTITLE,
+                     text_color=COLORS["text_dim"]).pack(anchor="w", pady=(2, 0))
+        self.count_label = ctk.CTkLabel(
+            header, text="0 tareas", font=FONT_PILL,
+            text_color=COLORS["text_dim"], fg_color=COLORS["surface2"],
+            corner_radius=20,
+        )
+        self.count_label.pack(side="right", ipadx=12, ipady=5)
 
-        bar = ctk.CTkFrame(self, fg_color=COLORS["surface"], corner_radius=12)
+        bar = ctk.CTkFrame(self, fg_color=COLORS["surface"], corner_radius=14,
+                           border_width=1, border_color=COLORS["border_soft"])
         bar.pack(fill="x", pady=(0, 14))
 
         self.url_entry = ctk.CTkEntry(
-            bar, placeholder_text="Pega una URL aqui...",
+            bar, placeholder_text="Pega una URL aquí...",
             height=46, font=FONT,
         )
         self.url_entry.pack(side="left", fill="x", expand=True, padx=(14, 8), pady=12)
@@ -88,7 +103,7 @@ class DownloadsView(ctk.CTkFrame):
         self.profile_menu.pack(side="left", padx=(0, 8), pady=12)
 
         ctk.CTkButton(
-            bar, text="Anadir", width=120, height=46,
+            bar, text="Añadir", width=120, height=46,
             fg_color=COLORS["primary"], hover_color=COLORS["primary_h"],
             text_color=COLORS["on_primary"],
             font=FONT_BOLD, command=self._add_urls,
@@ -106,7 +121,7 @@ class DownloadsView(ctk.CTkFrame):
         self.search_var = ctk.StringVar()
         self.search_entry = ctk.CTkEntry(
             filters, textvariable=self.search_var,
-            placeholder_text="Buscar por titulo o URL...",
+            placeholder_text="Buscar por título o URL...",
             height=38, font=FONT,
         )
         self.search_entry.pack(side="left", fill="x", expand=True)
@@ -134,29 +149,49 @@ class DownloadsView(ctk.CTkFrame):
         tools = ctk.CTkFrame(self, fg_color="transparent")
         tools.pack(fill="x", pady=(0, 10))
         ctk.CTkButton(
-            tools, text="Subir", width=80, height=36,
-            fg_color=COLORS["surface2"], hover_color=COLORS["border"],
+            tools, text="Subir", width=80, height=34,
+            fg_color=COLORS["surface2"], hover_color=COLORS["surface3"],
+            text_color=COLORS["text_dim"],
             font=FONT_SMALL, command=lambda: self._move_selected(-1),
         ).pack(side="left")
         ctk.CTkButton(
-            tools, text="Bajar", width=80, height=36,
-            fg_color=COLORS["surface2"], hover_color=COLORS["border"],
+            tools, text="Bajar", width=80, height=34,
+            fg_color=COLORS["surface2"], hover_color=COLORS["surface3"],
+            text_color=COLORS["text_dim"],
             font=FONT_SMALL, command=lambda: self._move_selected(1),
         ).pack(side="left", padx=(6, 0))
         ctk.CTkButton(
-            tools, text="Limpiar terminadas", width=180, height=36,
-            fg_color=COLORS["surface2"], hover_color=COLORS["border"],
+            tools, text="Limpiar terminadas", width=170, height=34,
+            fg_color="transparent", hover_color=COLORS["surface2"],
+            text_color=COLORS["text_dim"],
             font=FONT_SMALL, command=self._clear_finished,
         ).pack(side="left", padx=(6, 0))
-        self.count_label = ctk.CTkLabel(
-            tools, text="0 tareas", font=FONT_SMALL, text_color=COLORS["text_dim"]
-        )
-        self.count_label.pack(side="right")
 
         self.task_list = ctk.CTkScrollableFrame(
             self, fg_color=COLORS["bg"], corner_radius=0,
         )
         self.task_list.pack(fill="both", expand=True)
+
+        self.empty_state = ctk.CTkFrame(
+            self.task_list, fg_color=COLORS["surface"], corner_radius=16,
+            border_width=1, border_color=COLORS["border_soft"],
+        )
+        ctk.CTkLabel(
+            self.empty_state, text="♪", font=("Segoe UI", 40),
+            text_color=COLORS["primary"],
+        ).pack(pady=(30, 4))
+        self.empty_title = ctk.CTkLabel(
+            self.empty_state, text="Aún no hay descargas",
+            font=FONT_BOLD, text_color=COLORS["text"],
+        )
+        self.empty_title.pack()
+        self.empty_sub = ctk.CTkLabel(
+            self.empty_state,
+            text="Pega una URL arriba y pulsa Añadir para empezar.",
+            font=FONT, text_color=COLORS["text_dim"],
+        )
+        self.empty_sub.pack(pady=(4, 30))
+        self.empty_state.pack(fill="x", pady=20, padx=2)
 
     # ------------------------------------------------------------- atajos
     def _bind_hotkeys(self):
@@ -308,7 +343,7 @@ class DownloadsView(ctk.CTkFrame):
             show_error(
                 self, "Perfil no disponible",
                 "El perfil seleccionado ya no existe. Elige otro perfil "
-                "en la lista antes de anadir descargas.",
+                "en la lista antes de añadir descargas.",
             )
             self.refresh_profiles()
             return
@@ -341,16 +376,16 @@ class DownloadsView(ctk.CTkFrame):
         if invalid or duplicates:
             parts = []
             if valid:
-                parts.append(f"Se anadieron {len(valid)} descarga(s).")
+                parts.append(f"Se añadieron {len(valid)} descarga(s).")
             if duplicates:
                 parts.append(
                     "Ya estaban en la cola:\n" + "\n".join(duplicates[:5])
                 )
             if invalid:
                 parts.append(
-                    "Enlaces no validos:\n" + "\n".join(invalid[:5])
+                    "Enlaces no válidos:\n" + "\n".join(invalid[:5])
                 )
-            show_info(self, "Anadir descargas", "\n\n".join(parts))
+            show_info(self, "Añadir descargas", "\n\n".join(parts))
 
     def _paste_urls(self):
         try:
@@ -471,7 +506,9 @@ class DownloadsView(ctk.CTkFrame):
         selected = task_id in self.selected
         try:
             w["frame"].configure(
-                fg_color=COLORS["surface2"] if selected else COLORS["surface"]
+                fg_color=COLORS["surface2"] if selected else COLORS["surface"],
+                border_color=(COLORS["primary"] if selected
+                              else COLORS["border_soft"]),
             )
             w["title"].configure(
                 text_color=COLORS["primary"] if selected else COLORS["text"]
@@ -486,7 +523,10 @@ class DownloadsView(ctk.CTkFrame):
 
     # ---------------------------------------------------------------- tarjetas
     def _create_task_widget(self, task: Task):
-        card = ctk.CTkFrame(self.task_list, fg_color=COLORS["surface"], corner_radius=12)
+        card = ctk.CTkFrame(
+            self.task_list, fg_color=COLORS["surface"], corner_radius=14,
+            border_width=1, border_color=COLORS["border_soft"],
+        )
         card.pack(fill="x", pady=6, padx=2)
 
         row = ctk.CTkFrame(card, fg_color="transparent")
@@ -510,7 +550,7 @@ class DownloadsView(ctk.CTkFrame):
         title.pack(side="left", fill="x", expand=True)
 
         cancel_btn = ctk.CTkButton(
-            top, text="X", width=36, height=30,
+            top, text="Cancelar", width=96, height=30,
             fg_color="transparent", hover_color=COLORS["danger"],
             text_color=COLORS["text_dim"], font=FONT,
             command=lambda: self.app.queue.cancel(task.id),
@@ -555,6 +595,11 @@ class DownloadsView(ctk.CTkFrame):
         bottom = ctk.CTkFrame(body, fg_color="transparent")
         bottom.pack(fill="x")
 
+        dot = ctk.CTkLabel(bottom, text="●", width=12,
+                           font=("Segoe UI", 9),
+                           text_color=COLORS["text_faint"])
+        dot.pack(side="left", padx=(0, 6))
+
         status = ctk.CTkLabel(bottom, text=task.status.value,
                               font=FONT_SMALL, text_color=COLORS["text_dim"])
         status.pack(side="left")
@@ -565,14 +610,14 @@ class DownloadsView(ctk.CTkFrame):
 
         self.task_widgets[task.id] = {
             "frame": card, "row": row, "thumb": thumb, "title": title,
-            "bar": bar, "status": status, "info": info,
+            "bar": bar, "status": status, "info": info, "dot": dot,
             "cancel": cancel_btn, "folder": folder_btn, "retry": retry_btn,
             "pause": pause_btn, "detail": detail_btn, "thumb_image": None,
             "status_value": task.status, "title_value": task.title,
         }
 
         for widget in (card, row, thumb, body, top, title, bar, bottom,
-                       status, info):
+                       dot, status, info):
             self._bind_select(widget, task.id)
 
         if task.id in self.selected:
@@ -630,6 +675,20 @@ class DownloadsView(ctk.CTkFrame):
             w["bar"].configure(progress_color=COLORS["primary"])
             w["status"].configure(text_color=COLORS["text_dim"])
 
+        dot_colors = {
+            Status.DOWNLOADING: COLORS["primary"],
+            Status.PROCESSING: COLORS["warning"],
+            Status.RETRYING: COLORS["warning"],
+            Status.PAUSED: COLORS["warning"],
+            Status.DONE: COLORS["success"],
+            Status.ERROR: COLORS["danger"],
+            Status.CANCELLED: COLORS["text_faint"],
+            Status.QUEUED: COLORS["text_dim"],
+        }
+        w["dot"].configure(
+            text_color=dot_colors.get(task.status, COLORS["text_faint"])
+        )
+
         self._update_actions(w, task)
 
     def _update_actions(self, w: dict, task: Task):
@@ -643,7 +702,7 @@ class DownloadsView(ctk.CTkFrame):
         if task.status in (Status.QUEUED, Status.DOWNLOADING,
                            Status.PROCESSING):
             w["cancel"].configure(
-                text="X", width=36,
+                text="Cancelar", width=96,
                 hover_color=COLORS["danger"], text_color=COLORS["text_dim"],
                 command=lambda: self.app.queue.cancel(task.id),
             )
@@ -656,7 +715,7 @@ class DownloadsView(ctk.CTkFrame):
             w["pause"].pack(side="right", padx=(0, 4))
         elif task.status == Status.PAUSED:
             w["cancel"].configure(
-                text="X", width=36,
+                text="Cancelar", width=96,
                 hover_color=COLORS["danger"], text_color=COLORS["text_dim"],
                 command=lambda: self.app.queue.cancel(task.id),
             )
@@ -669,7 +728,7 @@ class DownloadsView(ctk.CTkFrame):
             w["pause"].pack(side="right", padx=(0, 4))
         elif task.status == Status.RETRYING:
             w["cancel"].configure(
-                text="X", width=36,
+                text="Cancelar", width=96,
                 hover_color=COLORS["danger"], text_color=COLORS["text_dim"],
                 command=lambda: self.app.queue.cancel(task.id),
             )
@@ -770,6 +829,7 @@ class DownloadsView(ctk.CTkFrame):
             return
 
         tasks = self._ordered_tasks()
+        visible = 0
         for task in tasks:
             widget = self.task_widgets.get(task.id)
             if widget is None:
@@ -778,9 +838,31 @@ class DownloadsView(ctk.CTkFrame):
                 widget["frame"].pack_forget()
                 if self._matches(task):
                     widget["frame"].pack(fill="x", pady=6, padx=2)
+                    visible += 1
             except Exception:
                 continue
+        self._sync_empty_state(visible, len(tasks))
         self._update_count()
+
+    def _sync_empty_state(self, visible: int, total: int):
+        """Muestra la tarjeta de bienvenida solo si no hay nada que listar."""
+        try:
+            if visible:
+                self.empty_state.pack_forget()
+                return
+            if total:
+                self.empty_title.configure(text="Sin resultados")
+                self.empty_sub.configure(
+                    text="Prueba con otra búsqueda o cambia el filtro."
+                )
+            else:
+                self.empty_title.configure(text="Aún no hay descargas")
+                self.empty_sub.configure(
+                    text="Pega una URL arriba y pulsa Añadir para empezar."
+                )
+            self.empty_state.pack(fill="x", pady=20, padx=2)
+        except Exception:
+            pass
 
     def _ordered_tasks(self) -> list[Task]:
         """Orden visible: activas, cola real, pausadas y terminadas."""
@@ -959,4 +1041,12 @@ class DownloadsView(ctk.CTkFrame):
             text = f"{total} tarea{'s' if total != 1 else ''}"
         else:
             text = f"{shown} de {total} tareas"
-        self.count_label.configure(text=text)
+        active = any(
+            task.status in (Status.QUEUED, Status.DOWNLOADING,
+                            Status.PROCESSING, Status.RETRYING)
+            for task in tasks
+        )
+        self.count_label.configure(
+            text=text,
+            text_color=COLORS["primary"] if active else COLORS["text_dim"],
+        )

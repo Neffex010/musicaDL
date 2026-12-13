@@ -10,6 +10,7 @@ Descargador de música de escritorio para Windows, portable y con interfaz propi
 - Buscador y filtros por estado, con historial que se conserva entre sesiones.
 - Biblioteca local con búsqueda, orden por fecha o tamaño, apertura de la carpeta y borrado de archivos.
 - Aviso de enlaces duplicados o no válidos antes de encolar.
+- Interfaz cálida y legible: navegación lateral con acento, contadores, estados vacíos y tarjetas claras.
 - Atajos de teclado, enlaces `musicaDL://` y una sola instancia de la app.
 - Actualizaciones automáticas de la app y de los motores (`yt-dlp`, `ffmpeg`).
 
@@ -45,10 +46,10 @@ Los motores (`yt-dlp` y `ffmpeg`) se descargan la primera vez:
 
 ```powershell
 .\.venv\Scripts\pip install pyinstaller
-.\.venv\Scripts\python.exe release.py --version 2.4.0 --changelog "Notas de la version"
+.\.venv\Scripts\python.exe release.py --version 2.5.0 --changelog "Notas de la version"
 ```
 
-El resultado queda en `dist\MusicaDL` y el paquete en `releases\MusicaDL-2.4.0.zip`.
+El resultado queda en `dist\MusicaDL` y el paquete en `releases\MusicaDL-2.5.0.zip`.
 El manifiesto de actualización se escribe en `releases\latest.json`; revisa
 [`releases/README.md`](releases/README.md) para publicarlo.
 

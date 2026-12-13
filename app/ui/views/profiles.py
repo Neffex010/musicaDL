@@ -5,7 +5,12 @@ from __future__ import annotations
 import customtkinter as ctk
 from copy import deepcopy
 
-from app.ui.theme import COLORS, FONT, FONT_BOLD, FONT_SMALL
+from app.ui.theme import (
+    COLORS, FONT, FONT_BOLD, FONT_SMALL, FONT_HEADER, FONT_SUBTITLE,
+)
+from app.ui.widgets.dialogs import (
+    ask_confirm, ask_string, show_error, show_info,
+)
 from app.core.profiles import DownloadProfile
 
 
@@ -21,20 +26,29 @@ class ProfilesView(ctk.CTkFrame):
 
     def _build(self):
         header = ctk.CTkFrame(self, fg_color="transparent")
-        header.pack(fill="x", pady=(0, 12))
+        header.pack(fill="x", pady=(0, 16))
+        title_box = ctk.CTkFrame(header, fg_color="transparent")
+        title_box.pack(side="left")
         ctk.CTkLabel(
-            header,
+            title_box,
             text="Perfiles de descarga",
-            font=("Segoe UI Variable", 20, "bold"),
+            font=FONT_HEADER,
             text_color=COLORS["text"],
-        ).pack(side="left")
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            title_box,
+            text="Guarda combinaciones de formato, calidad y carpeta.",
+            font=FONT_SUBTITLE,
+            text_color=COLORS["text_dim"],
+        ).pack(anchor="w", pady=(2, 0))
         ctk.CTkButton(
             header,
             text="+ Nuevo perfil",
             width=140,
-            height=36,
+            height=38,
             fg_color=COLORS["primary"],
             hover_color=COLORS["primary_h"],
+            text_color=COLORS["on_primary"],
             font=FONT_BOLD,
             command=self._new_profile,
         ).pack(side="right")
@@ -45,7 +59,8 @@ class ProfilesView(ctk.CTkFrame):
 
         # Lista izquierda
         left = ctk.CTkFrame(
-            body, fg_color=COLORS["surface"], corner_radius=10, width=280
+            body, fg_color=COLORS["surface"], corner_radius=14, width=280,
+            border_width=1, border_color=COLORS["border_soft"],
         )
         left.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
         left.grid_propagate(False)
@@ -53,18 +68,22 @@ class ProfilesView(ctk.CTkFrame):
 
         ctk.CTkLabel(
             left, text="Perfiles", font=FONT_BOLD, text_color=COLORS["text"]
-        ).pack(anchor="w", padx=12, pady=(12, 6))
+        ).pack(anchor="w", padx=14, pady=(14, 8))
         self.list_frame = ctk.CTkScrollableFrame(left, fg_color="transparent")
-        self.list_frame.pack(fill="both", expand=True, padx=6, pady=6)
+        self.list_frame.pack(fill="both", expand=True, padx=8, pady=(0, 10))
 
         # Editor derecha
-        right = ctk.CTkFrame(body, fg_color=COLORS["surface"], corner_radius=10)
+        right = ctk.CTkFrame(
+            body, fg_color=COLORS["surface"], corner_radius=14,
+            border_width=1, border_color=COLORS["border_soft"],
+        )
         right.grid(row=0, column=1, sticky="nsew")
         right.columnconfigure(1, weight=1)
 
         ctk.CTkLabel(
-            right, text="Editor de perfil", font=FONT_BOLD, text_color=COLORS["text"]
-        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=16, pady=(14, 10))
+            right, text="Editor de perfil", font=FONT_BOLD,
+            text_color=COLORS["text"],
+        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=18, pady=(14, 10))
 
         self.editor = ctk.CTkScrollableFrame(right, fg_color="transparent")
         self.editor.grid(
@@ -72,42 +91,64 @@ class ProfilesView(ctk.CTkFrame):
         )
         right.rowconfigure(1, weight=1)
 
+        self._list_buttons: dict[str, ctk.CTkButton] = {}
         self._build_empty_editor()
 
     def _refresh_list(self):
         for w in self.list_frame.winfo_children():
             w.destroy()
+        self._list_buttons = {}
+        default = self.app.config_store.get().default_profile
         for name in self.app.profile_store.list_names():
+            is_default = name == default
+            label = f"★  {name}" if is_default else name
             btn = ctk.CTkButton(
                 self.list_frame,
-                text=name,
+                text=label,
                 anchor="w",
-                fg_color=COLORS["surface2"],
-                hover_color=COLORS["border"],
+                fg_color="transparent",
+                hover_color=COLORS["surface2"],
                 text_color=COLORS["text"],
                 font=FONT,
-                height=36,
-                corner_radius=6,
+                height=38,
+                corner_radius=8,
                 command=lambda n=name: self._select(n),
             )
             btn.pack(fill="x", pady=2)
+            self._list_buttons[name] = btn
+        self._apply_list_selection()
+
+    def _apply_list_selection(self):
+        current = self.current.name if self.current else None
+        for name, btn in self._list_buttons.items():
+            selected = name == current
+            try:
+                btn.configure(
+                    fg_color=COLORS["surface2"] if selected else "transparent",
+                    text_color=COLORS["primary"] if selected else COLORS["text"],
+                    font=FONT_BOLD if selected else FONT,
+                )
+            except Exception:
+                pass
 
     def _select(self, name: str):
         p = self.app.profile_store.get(name)
         if p:
             self.current = deepcopy(p)
+            self._apply_list_selection()
             self._build_editor()
 
     def _new_profile(self):
-        from tkinter import simpledialog
-
-        name = simpledialog.askstring("Nuevo perfil", "Nombre del perfil:", parent=self)
+        name = ask_string(
+            self, "Nuevo perfil", "Nombre del perfil:", placeholder="Mi perfil",
+        )
+        if not name:
+            return
+        name = name.strip()
         if not name:
             return
         if self.app.profile_store.get(name):
-            from tkinter import messagebox
-
-            messagebox.showerror("Error", "Ya existe un perfil con ese nombre.")
+            show_error(self, "Ya existe", "Ya existe un perfil con ese nombre.")
             return
         base = (
             self.current
@@ -126,11 +167,21 @@ class ProfilesView(ctk.CTkFrame):
         for w in self.editor.winfo_children():
             w.destroy()
         ctk.CTkLabel(
+            self.editor, text="♪", font=("Segoe UI", 40),
+            text_color=COLORS["primary"],
+        ).pack(pady=(46, 6))
+        ctk.CTkLabel(
             self.editor,
             text="Selecciona un perfil de la izquierda.",
-            font=FONT,
+            font=FONT_BOLD,
+            text_color=COLORS["text"],
+        ).pack()
+        ctk.CTkLabel(
+            self.editor,
+            text="O crea uno nuevo con «+ Nuevo perfil».",
+            font=FONT_SMALL,
             text_color=COLORS["text_dim"],
-        ).pack(pady=40)
+        ).pack(pady=(4, 40))
 
     def _build_editor(self):
         for w in self.editor.winfo_children():
@@ -372,7 +423,7 @@ class ProfilesView(ctk.CTkFrame):
             width=110,
             height=36,
             fg_color=COLORS["danger"],
-            hover_color="#c0392b",
+            hover_color=COLORS["danger_h"],
             font=FONT,
             command=self._delete,
         ).pack(side="left", padx=4)
@@ -448,12 +499,17 @@ class ProfilesView(ctk.CTkFrame):
         p = self._collect()
         if not p:
             return
-        from tkinter import simpledialog
-
-        new_name = simpledialog.askstring(
-            "Duplicar perfil", "Nuevo nombre:", parent=self
+        new_name = ask_string(
+            self, "Duplicar perfil", "Nuevo nombre:",
+            initial=f"{p.name} (copia)",
         )
         if not new_name:
+            return
+        new_name = new_name.strip()
+        if not new_name:
+            return
+        if self.app.profile_store.get(new_name):
+            show_error(self, "Ya existe", "Ya existe un perfil con ese nombre.")
             return
         p.name = new_name
         self.app.profile_store.add(p)
@@ -465,10 +521,10 @@ class ProfilesView(ctk.CTkFrame):
     def _delete(self):
         if not self.current:
             return
-        from tkinter import messagebox
-
-        if not messagebox.askyesno(
-            "Confirmar", f"¿Eliminar el perfil '{self.current.name}'?"
+        if not ask_confirm(
+            self, "Eliminar perfil",
+            f"¿Eliminar el perfil «{self.current.name}»?",
+            danger=True, ok_text="Eliminar",
         ):
             return
         self.app.profile_store.remove(self.current.name)
@@ -482,10 +538,9 @@ class ProfilesView(ctk.CTkFrame):
         if not self.current:
             return
         self.app.config_store.update(default_profile=self.current.name)
-        from tkinter import messagebox
-
-        messagebox.showinfo(
-            "Perfil predeterminado",
-            f"'{self.current.name}' es ahora el perfil por defecto.",
+        show_info(
+            self, "Perfil predeterminado",
+            f"«{self.current.name}» es ahora el perfil por defecto.",
         )
+        self._refresh_list()
         self._refresh_downloads_menu(self.current.name)

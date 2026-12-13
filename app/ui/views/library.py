@@ -8,7 +8,10 @@ from pathlib import Path
 
 import customtkinter as ctk
 
-from app.ui.theme import COLORS, FONT, FONT_SMALL, FONT_HEADER
+from app.ui.theme import (
+    COLORS, FONT, FONT_BOLD, FONT_SMALL, FONT_HEADER, FONT_SUBTITLE,
+    FONT_PILL, FONT_BADGE,
+)
 from app.ui.widgets.dialogs import ask_confirm, show_error
 
 AUDIO_EXTS = {".mp3", ".m4a", ".opus", ".flac", ".wav", ".ogg",
@@ -36,11 +39,24 @@ class LibraryView(ctk.CTkFrame):
     def _build(self):
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x", pady=(0, 16))
-        ctk.CTkLabel(header, text="Biblioteca",
+        title_box = ctk.CTkFrame(header, fg_color="transparent")
+        title_box.pack(side="left")
+        ctk.CTkLabel(title_box, text="Biblioteca",
                      font=FONT_HEADER,
-                     text_color=COLORS["text"]).pack(side="left")
+                     text_color=COLORS["text"]).pack(anchor="w")
+        ctk.CTkLabel(title_box,
+                     text="Explora y gestiona lo que ya tienes descargado.",
+                     font=FONT_SUBTITLE,
+                     text_color=COLORS["text_dim"]).pack(anchor="w", pady=(2, 0))
+        self.count_label = ctk.CTkLabel(
+            header, text="", font=FONT_PILL,
+            text_color=COLORS["text_dim"], fg_color=COLORS["surface2"],
+            corner_radius=20,
+        )
+        self.count_label.pack(side="right", ipadx=12, ipady=5)
 
-        bar = ctk.CTkFrame(self, fg_color=COLORS["surface"], corner_radius=12)
+        bar = ctk.CTkFrame(self, fg_color=COLORS["surface"], corner_radius=14,
+                           border_width=1, border_color=COLORS["border_soft"])
         bar.pack(fill="x", pady=(0, 10))
 
         self.path_var = ctk.StringVar(
@@ -85,10 +101,6 @@ class LibraryView(ctk.CTkFrame):
 
         self.list_frame = ctk.CTkScrollableFrame(self, fg_color=COLORS["bg"])
         self.list_frame.pack(fill="both", expand=True)
-
-        self.count_label = ctk.CTkLabel(self, text="", font=FONT_SMALL,
-                                        text_color=COLORS["text_dim"])
-        self.count_label.pack(pady=(8, 0))
 
     def _browse(self):
         from tkinter import filedialog
@@ -151,8 +163,7 @@ class LibraryView(ctk.CTkFrame):
             self._entries = []
             self._last_path = str(path)
             self.count_label.configure(text=error)
-            ctk.CTkLabel(self.list_frame, text=error, font=FONT,
-                         text_color=COLORS["text_dim"]).pack(pady=20)
+            self._empty_card(error, "Revisa la ruta o elige otra carpeta.")
             return
 
         self._entries = entries
@@ -205,8 +216,7 @@ class LibraryView(ctk.CTkFrame):
             text = "No hay archivos de audio o video."
             if query:
                 text = "Ningún archivo coincide con la búsqueda."
-            ctk.CTkLabel(self.list_frame, text=text, font=FONT,
-                         text_color=COLORS["text_dim"]).pack(pady=20)
+            self._empty_card(text, "Pulsa Escanear para actualizar la lista.")
             self.count_label.configure(text=f"0 de {total} archivo(s)")
             return
 
@@ -230,14 +240,37 @@ class LibraryView(ctk.CTkFrame):
         if end < len(entries):
             self.after(1, lambda: self._render(entries, end, view_id))
 
+    def _empty_card(self, title: str, hint: str):
+        card = ctk.CTkFrame(
+            self.list_frame, fg_color=COLORS["surface"], corner_radius=16,
+            border_width=1, border_color=COLORS["border_soft"],
+        )
+        card.pack(fill="x", pady=20, padx=2)
+        ctk.CTkLabel(card, text="♪", font=("Segoe UI", 34),
+                     text_color=COLORS["primary"]).pack(pady=(24, 2))
+        ctk.CTkLabel(card, text=title, font=FONT_BOLD,
+                     text_color=COLORS["text"]).pack()
+        ctk.CTkLabel(card, text=hint, font=FONT,
+                     text_color=COLORS["text_dim"]).pack(pady=(4, 24))
+
     def _add_row(self, item: tuple[Path, float, int]):
         path, mtime, size = item
         row = ctk.CTkFrame(self.list_frame, fg_color=COLORS["surface"],
-                           corner_radius=10)
+                           corner_radius=12, border_width=1,
+                           border_color=COLORS["border_soft"])
         row.pack(fill="x", pady=3, padx=2)
+
+        ext = path.suffix.lower().lstrip(".") or "?"
+        chip = ctk.CTkLabel(
+            row, text=ext.upper(), font=FONT_BADGE,
+            text_color=COLORS["primary"], fg_color=COLORS["copper_soft"],
+            corner_radius=6, width=52, height=24,
+        )
+        chip.pack(side="left", padx=(12, 10))
+
         name = ctk.CTkLabel(row, text=path.name, font=FONT,
                             text_color=COLORS["text"], anchor="w")
-        name.pack(side="left", fill="x", expand=True, padx=14, pady=10)
+        name.pack(side="left", fill="x", expand=True, padx=(0, 10), pady=10)
 
         folder_btn = ctk.CTkButton(
             row, text="Carpeta", width=90, height=30,
@@ -266,6 +299,7 @@ class LibraryView(ctk.CTkFrame):
 
         row.bind("<Button-1>", lambda e, p=path: os.startfile(str(p)))
         name.bind("<Button-1>", lambda e, p=path: os.startfile(str(p)))
+        chip.bind("<Button-1>", lambda e, p=path: os.startfile(str(p)))
         meta.bind("<Button-1>", lambda e, p=path: os.startfile(str(p)))
 
     def _open_folder(self, path: Path):
