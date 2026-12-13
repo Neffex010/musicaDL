@@ -20,6 +20,12 @@ class AppConfig:
     default_output_dir: str = ""
     open_folder_on_finish: bool = True
     notify_on_finish: bool = True
+    # Reintento automatico de descargas fallidas por causas temporales.
+    auto_retry: bool = True
+    retry_attempts: int = 3
+    retry_delay: int = 15
+    # Limite global de descarga en KB/s (0 = sin limite).
+    speed_limit_kbps: int = 0
     use_proxy: bool = False
     proxy_url: str = ""
     auto_update_engines: bool = True

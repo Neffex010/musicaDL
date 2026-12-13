@@ -29,6 +29,7 @@ class Status(str, Enum):
     DOWNLOADING = "descargando"
     PROCESSING = "procesando"
     PAUSED = "en pausa"
+    RETRYING = "reintentando"
     DONE = "completado"
     ERROR = "error"
     CANCELLED = "cancelado"
@@ -57,6 +58,10 @@ class Task:
     running: bool = False
     # Reanudar en cuanto el proceso pausado termine de cerrarse.
     resume_requested: bool = False
+    # Intentos fallidos y espera hasta el siguiente reintento automatico.
+    attempts: int = 0
+    retry_at: float = 0.0
+    retry_pending: bool = False
     cancel_event: threading.Event = field(default_factory=threading.Event)
     # Evita encolar dos veces la misma tarea (reintentos / restauracion).
     in_queue: bool = False
@@ -65,19 +70,36 @@ class Task:
 
 
 _FINISHED = (Status.DONE, Status.ERROR, Status.CANCELLED)
-_ACTIVE = (Status.QUEUED, Status.DOWNLOADING, Status.PROCESSING, Status.PAUSED)
+_ACTIVE = (Status.QUEUED, Status.DOWNLOADING, Status.PROCESSING,
+           Status.PAUSED, Status.RETRYING)
+# Errores que no mejoran reintentando (motores ausentes, perfil roto, etc.).
+_PERMANENT_ERRORS = ("no encontrado", "perfil no disponible", "cancelado",
+                     "no es una url")
 # Cuantas tareas terminadas se conservan en disco para el historial.
 HISTORY_LIMIT = 300
 
 
 class DownloadQueue:
     def __init__(self, engine: Engine, max_workers: int = 2,
-                 profile_store=None, queue_path: Path | None = None):
+                 profile_store=None, queue_path: Path | None = None,
+                 auto_retry: bool = True, retry_attempts: int = 3,
+                 retry_delay: int = 15):
         self.engine = engine
         try:
             self.max_workers = max(1, min(16, int(max_workers)))
         except (TypeError, ValueError):
             self.max_workers = 2
+        # Reintento automatico de fallos temporales (red, cortes, timeouts).
+        self.auto_retry = bool(auto_retry)
+        try:
+            self.retry_attempts = max(0, min(10, int(retry_attempts)))
+        except (TypeError, ValueError):
+            self.retry_attempts = 3
+        try:
+            self.retry_delay = max(1, min(600, int(retry_delay)))
+        except (TypeError, ValueError):
+            self.retry_delay = 15
+        self._retry_timers: dict[str, threading.Timer] = {}
         self.profile_store = profile_store
         self.tasks: dict[str, Task] = {}
         # Orden real de espera: permite reordenar sin reconstruir la cola.
@@ -138,6 +160,67 @@ class DownloadQueue:
                     return task
         return None
 
+    # ------------------------------------------------------------ reintentos
+    def _cancel_retry_timer_locked(self, task_id: str) -> None:
+        """Cancela la espera de reintento. Requiere el lock tomado."""
+        timer = self._retry_timers.pop(task_id, None)
+        if timer is not None:
+            timer.cancel()
+
+    def _can_retry(self, task: Task) -> bool:
+        if not self.auto_retry or task.attempts > self.retry_attempts:
+            return False
+        text = (task.error or "").lower()
+        return not any(marker in text for marker in _PERMANENT_ERRORS)
+
+    def _schedule_retry(self, task: Task) -> bool:
+        """Deja la tarea esperando y la reencola tras ``retry_delay`` segundos."""
+        with self._lock:
+            self._cancel_retry_timer_locked(task.id)
+            delay = self.retry_delay
+            timer = threading.Timer(delay, self._retry_task, args=(task.id,))
+            timer.daemon = True
+            task.retry_pending = True
+            task.retry_at = time.time() + delay
+            self._retry_timers[task.id] = timer
+        timer.start()
+        return True
+
+    def _retry_task(self, task_id: str) -> None:
+        with self._lock:
+            self._retry_timers.pop(task_id, None)
+            task = self.tasks.get(task_id)
+            if (task is None or not self._running
+                    or task.status != Status.RETRYING):
+                if task is not None:
+                    task.retry_pending = False
+                return
+            task.retry_pending = False
+            task.retry_at = 0.0
+            task.cancel_event = threading.Event()
+            task.pause_requested = False
+            task.status = Status.QUEUED
+            self._enqueue_locked(task)
+        self._notify(task)
+        self._save()
+
+    def retry_now(self, task_id: str) -> bool:
+        """Adelanta un reintento que estaba esperando."""
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if task is None or task.status != Status.RETRYING:
+                return False
+            self._cancel_retry_timer_locked(task_id)
+            task.retry_pending = False
+            task.retry_at = 0.0
+            task.cancel_event = threading.Event()
+            task.pause_requested = False
+            task.status = Status.QUEUED
+            self._enqueue_locked(task)
+        self._notify(task)
+        self._save()
+        return True
+
     # ------------------------------------------------------------------ API
     def subscribe(self, cb: Callable[[Task], None]):
         self._listeners.append(cb)
@@ -165,6 +248,9 @@ class DownloadQueue:
                 task.cancel_event.set()
                 task.pause_requested = False
                 task.resume_requested = False
+                task.retry_pending = False
+                task.retry_at = 0.0
+                self._cancel_retry_timer_locked(task_id)
                 if task.status in (Status.QUEUED, Status.PAUSED):
                     self._dequeue_locked(task_id)
                 task.status = Status.CANCELLED
@@ -199,6 +285,10 @@ class DownloadQueue:
             task.cancel_event = threading.Event()
             task.pause_requested = False
             task.resume_requested = False
+            task.retry_pending = False
+            task.retry_at = 0.0
+            task.attempts = 0
+            self._cancel_retry_timer_locked(task_id)
             task.status = Status.QUEUED
             task.progress = 0.0
             task.speed = ""
@@ -218,11 +308,17 @@ class DownloadQueue:
         with self._lock:
             task = self.tasks.get(task_id)
             if task is None or task.status not in (
-                Status.QUEUED, Status.DOWNLOADING, Status.PROCESSING
+                Status.QUEUED, Status.DOWNLOADING, Status.PROCESSING,
+                Status.RETRYING,
             ):
                 return False
             task.pause_requested = True
-            if task.in_queue:
+            if task.status == Status.RETRYING:
+                # Cancela la espera; al reanudar se encola al instante.
+                self._cancel_retry_timer_locked(task_id)
+                task.retry_pending = False
+                task.retry_at = 0.0
+            elif task.in_queue:
                 self._dequeue_locked(task_id)
             else:
                 # Ya la tomo un worker (o esta descargando): hay que pararla.
@@ -238,6 +334,9 @@ class DownloadQueue:
             task = self.tasks.get(task_id)
             if task is None or task.status != Status.PAUSED:
                 return False
+            self._cancel_retry_timer_locked(task_id)
+            task.retry_pending = False
+            task.retry_at = 0.0
             if task.running:
                 # El proceso anterior aun se esta cerrando: se encola al acabar.
                 task.resume_requested = True
@@ -294,6 +393,7 @@ class DownloadQueue:
             "details": (task.details or "")[-4000:],
             "thumbnail_url": task.thumbnail_url,
             "created_at": task.created_at,
+            "attempts": task.attempts,
         }
 
     def _save(self):
@@ -406,6 +506,10 @@ class DownloadQueue:
                 progress = float(entry.get("progress") or 0.0)
             except (TypeError, ValueError):
                 progress = 0.0
+            try:
+                attempts = max(0, int(entry.get("attempts") or 0))
+            except (TypeError, ValueError):
+                attempts = 0
 
             task = Task(
                 id=str(entry.get("id") or "") or uuid.uuid4().hex[:8],
@@ -414,6 +518,7 @@ class DownloadQueue:
                 profile=profile,
                 profile_name=profile.name or profile_name,
                 created_at=created_at,
+                attempts=attempts,
             )
             task.output_path = str(entry.get("output_path", "") or "")
             task.error = str(entry.get("error", "") or "")
@@ -504,8 +609,18 @@ class DownloadQueue:
             workers = list(self._workers)
             active = (Status.QUEUED, Status.DOWNLOADING, Status.PROCESSING)
             for task in self.tasks.values():
-                if task.status in active:
+                if task.status == Status.RETRYING:
+                    # Se reanuda al volver a abrir; no pierde el intento.
+                    self._cancel_retry_timer_locked(task.id)
+                    task.status = Status.QUEUED
+                    task.retry_pending = False
+                    task.retry_at = 0.0
+                    task.cancel_event = threading.Event()
+                elif task.status in active:
                     task.cancel_event.set()
+            for timer in list(self._retry_timers.values()):
+                timer.cancel()
+            self._retry_timers.clear()
             self._cond.notify_all()
         self._save()
 
@@ -683,9 +798,14 @@ class DownloadQueue:
             else:
                 task.title = task.title or task.url
         else:
-            task.status = Status.ERROR
+            task.attempts += 1
             task.error = result.error
             task.details = result.details
+            if self._can_retry(task):
+                task.status = Status.RETRYING
+                self._schedule_retry(task)
+            else:
+                task.status = Status.ERROR
 
         with self._lock:
             task.running = False

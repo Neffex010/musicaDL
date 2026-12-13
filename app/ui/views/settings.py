@@ -39,6 +39,28 @@ class SettingsView(ctk.CTkFrame):
         current_workers = str(cfg.max_workers) if str(cfg.max_workers) in workers else "2"
         self._option_row("Descargas en paralelo:", workers, current_workers,
                          lambda v: self._set_workers(int(v)))
+        retry_choices = [str(i) for i in range(0, 6)]
+        retry_value = str(cfg.retry_attempts)
+        if retry_value not in retry_choices:
+            retry_choices.append(retry_value)
+        self._check_row("Reintentar fallos automaticamente:", cfg.auto_retry,
+                        self._set_auto_retry)
+        self._option_row("Reintentos:", retry_choices, retry_value,
+                         lambda v: self._set_retry_attempts(int(v)))
+        delay_choices = ["5", "10", "15", "30", "60", "120"]
+        delay_value = str(cfg.retry_delay)
+        if delay_value not in delay_choices:
+            delay_choices.append(delay_value)
+        self._option_row("Espera entre reintentos:", delay_choices, delay_value,
+                         lambda v: self._set_retry_delay(int(v)))
+        speed_choices = ["Sin limite", "128", "256", "512", "1024",
+                         "2048", "4096"]
+        speed_value = (str(cfg.speed_limit_kbps)
+                       if cfg.speed_limit_kbps > 0 else "Sin limite")
+        if speed_value not in speed_choices:
+            speed_choices.append(speed_value)
+        self._option_row("Limite de velocidad (KB/s):", speed_choices,
+                         speed_value, self._set_speed_limit)
         self._check_row("Abrir carpeta al terminar:", cfg.open_folder_on_finish,
                         lambda v: self.app.config_store.update(open_folder_on_finish=v))
         self._check_row("Notificar al terminar:", cfg.notify_on_finish,
@@ -239,6 +261,27 @@ class SettingsView(ctk.CTkFrame):
     def _set_workers(self, v: int):
         self.app.config_store.update(max_workers=v)
         self.app.queue.set_max_workers(v)
+
+    def _set_auto_retry(self, v: bool):
+        self.app.config_store.update(auto_retry=v)
+        self.app.queue.auto_retry = v
+
+    def _set_retry_attempts(self, v: int):
+        self.app.config_store.update(retry_attempts=v)
+        self.app.queue.retry_attempts = max(0, min(10, v))
+
+    def _set_retry_delay(self, v: int):
+        self.app.config_store.update(retry_delay=v)
+        self.app.queue.retry_delay = max(1, min(600, v))
+
+    def _set_speed_limit(self, label: str):
+        try:
+            kbps = int(label)
+        except (TypeError, ValueError):
+            kbps = 0
+        kbps = max(0, kbps)
+        self.app.config_store.update(speed_limit_kbps=kbps)
+        self.app.engine.speed_limit_kbps = kbps
 
     def _set_channel(self, v: str):
         self.app.config_store.update(channel=v)

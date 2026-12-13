@@ -1,12 +1,12 @@
 {
-  "version": "2.3.0",
+  "version": "2.4.0",
   "channel": "stable",
-  "published_at": "2026-12-13T04:44:46+00:00",
-  "changelog": "- Buscador en Descargas por título o URL, con filtros por estado (en curso, en pausa, completadas, errores y canceladas).\n- Pausar y reanudar descargas: el archivo parcial se conserva y continúa donde iba.\n- Reordenar la cola con Subir/Bajar y ver el orden real de espera al instante.\n- Historial persistente: las descargas terminadas siguen ahí al reabrir la app.\n- Aviso de enlaces duplicados o no válidos antes de encolar.\n- Biblioteca con búsqueda por nombre, orden por fecha, nombre o tamaño y metadatos de cada archivo.\n- Nuevos atajos: Ctrl+F para buscar y Espacio para pausar o reanudar.\n- La interfaz responde mejor con muchas tareas: actualizaciones por lotes y búsqueda con retardo.",
+  "published_at": "2026-12-13T21:38:08+00:00",
+  "changelog": "- Reintento automático de descargas fallidas por causas temporales (red, cortes, timeouts).\n- La tarjeta muestra el reintento en curso con un botón \"Ahora\" para no esperar.\n- Reintentos y espera configurables en Ajustes; los errores permanentes no se reintentan.\n- Límite de velocidad global en Ajustes (0 = sin límite); si está activo, manda sobre el del perfil.\n- La Biblioteca permite abrir la carpeta de cada archivo y borrarlo con confirmación.\n- Los ajustes nuevos se guardan y las configuraciones anteriores siguen funcionando.",
   "downloads": {
     "windows-x64": {
-      "url": "https://github.com/Neffex010/musicaDL/releases/download/v2.3.0/MusicaDL-2.3.0.zip",
-      "sha256": "8bdc0f28bcc50a6ba3d79a51b88678e0b01b0d18ff809b7d717b188a877e7306"
+      "url": "https://github.com/Neffex010/musicaDL/releases/download/v2.4.0/MusicaDL-2.4.0.zip",
+      "sha256": "54aacee56d2fbd84e53fbab6cee32f4960a79d1a765b5e9de7c2f0c774f3bea6"
     }
   },
   "engines": {

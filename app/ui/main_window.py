@@ -38,10 +38,15 @@ class MainWindow(ctk.CTk):
         self.config_store = ConfigStore()
         self.profile_store = ProfileStore()
         self.engine = Engine()
+        cfg = self.config_store.get()
+        self.engine.speed_limit_kbps = cfg.speed_limit_kbps
         self.queue = DownloadQueue(
             self.engine,
-            max_workers=self.config_store.get().max_workers,
+            max_workers=cfg.max_workers,
             profile_store=self.profile_store,
+            auto_retry=cfg.auto_retry,
+            retry_attempts=cfg.retry_attempts,
+            retry_delay=cfg.retry_delay,
         )
         # Respeta los ajustes en tiempo real.
         self.queue.notify_enabled = (
@@ -320,7 +325,8 @@ class MainWindow(ctk.CTk):
 
     # --------------------------------------------------------------- cierre
     def _has_active_tasks(self) -> bool:
-        active = (Status.QUEUED, Status.DOWNLOADING, Status.PROCESSING)
+        active = (Status.QUEUED, Status.DOWNLOADING, Status.PROCESSING,
+                  Status.RETRYING)
         return any(t.status in active for t in self.queue.tasks.values())
 
     def _profiles_dirty(self) -> bool:

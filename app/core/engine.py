@@ -34,6 +34,8 @@ class Engine:
     def __init__(self):
         self.ytdlp = engines_dir() / "yt-dlp.exe"
         self.ffmpeg = engines_dir() / "ffmpeg.exe"
+        # Limite global en KB/s; si es 0 se respeta el del perfil.
+        self.speed_limit_kbps = 0
 
     def is_ready(self) -> tuple[bool, str]:
         if not self.ytdlp.exists():
@@ -232,8 +234,16 @@ class Engine:
                 "--no-quiet",
                 "--print-to-file", "after_move:filepath", str(record_path),
             ]
-        if p.rate_limit:
-            cmd += ["--limit-rate", p.rate_limit]
+        # El limite global (Ajustes) tiene prioridad sobre el del perfil.
+        rate_limit = (p.rate_limit or "").strip()
+        try:
+            global_limit = int(self.speed_limit_kbps)
+        except (TypeError, ValueError):
+            global_limit = 0
+        if global_limit > 0:
+            rate_limit = f"{global_limit}K"
+        if rate_limit:
+            cmd += ["--limit-rate", rate_limit]
         if p.extract_audio:
             cmd += ["-x", "--audio-format", p.audio_format]
             if p.audio_quality:

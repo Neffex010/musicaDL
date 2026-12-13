@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import time
 import customtkinter as ctk
 from copy import deepcopy
 from pathlib import Path
@@ -611,6 +612,16 @@ class DownloadsView(ctk.CTkFrame):
             w["info"].configure(text=detail, text_color=COLORS["warning"])
             w["bar"].configure(progress_color=COLORS["warning"])
             w["status"].configure(text_color=COLORS["warning"])
+        elif task.status == Status.RETRYING:
+            attempts = getattr(task, "attempts", 0)
+            total = getattr(self.app.queue, "retry_attempts", 0)
+            delay = getattr(self.app.queue, "retry_delay", 0)
+            detail = f"error temporal: reintento {attempts} de {total}"
+            if delay:
+                detail += f" en {delay} s"
+            w["info"].configure(text=detail, text_color=COLORS["warning"])
+            w["bar"].configure(progress_color=COLORS["warning"])
+            w["status"].configure(text_color=COLORS["warning"])
         elif task.status == Status.CANCELLED:
             w["info"].configure(text="cancelado", text_color=COLORS["text_dim"])
             w["bar"].configure(progress_color=COLORS["text_dim"])
@@ -653,6 +664,24 @@ class DownloadsView(ctk.CTkFrame):
             w["pause"].configure(
                 text="Reanudar", width=100,
                 hover_color=COLORS["surface2"], text_color=COLORS["primary"],
+                command=lambda: self._toggle_pause(task.id),
+            )
+            w["pause"].pack(side="right", padx=(0, 4))
+        elif task.status == Status.RETRYING:
+            w["cancel"].configure(
+                text="X", width=36,
+                hover_color=COLORS["danger"], text_color=COLORS["text_dim"],
+                command=lambda: self.app.queue.cancel(task.id),
+            )
+            w["cancel"].pack(side="right")
+            w["retry"].configure(
+                text="Ahora", width=80,
+                command=lambda: self.app.queue.retry_now(task.id),
+            )
+            w["retry"].pack(side="right", padx=(0, 4))
+            w["pause"].configure(
+                text="Pausar", width=90,
+                hover_color=COLORS["surface2"], text_color=COLORS["text_dim"],
                 command=lambda: self._toggle_pause(task.id),
             )
             w["pause"].pack(side="right", padx=(0, 4))
@@ -699,7 +728,7 @@ class DownloadsView(ctk.CTkFrame):
         mode = self.filter_menu.get()
         if mode == "En curso":
             return task.status in (Status.QUEUED, Status.DOWNLOADING,
-                                   Status.PROCESSING)
+                                   Status.PROCESSING, Status.RETRYING)
         if mode == "En pausa":
             return task.status == Status.PAUSED
         if mode == "Completadas":
@@ -768,7 +797,8 @@ class DownloadsView(ctk.CTkFrame):
         }
 
         def key(task: Task):
-            if task.status in (Status.DOWNLOADING, Status.PROCESSING):
+            if task.status in (Status.DOWNLOADING, Status.PROCESSING,
+                               Status.RETRYING):
                 return (0, task.created_at)
             if task.status == Status.QUEUED:
                 return (1, pending_index.get(task.id, float("inf")))

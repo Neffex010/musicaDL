@@ -9,6 +9,7 @@ from pathlib import Path
 import customtkinter as ctk
 
 from app.ui.theme import COLORS, FONT, FONT_SMALL, FONT_HEADER
+from app.ui.widgets.dialogs import ask_confirm, show_error
 
 AUDIO_EXTS = {".mp3", ".m4a", ".opus", ".flac", ".wav", ".ogg",
               ".mp4", ".mkv", ".webm"}
@@ -238,6 +239,22 @@ class LibraryView(ctk.CTkFrame):
                             text_color=COLORS["text"], anchor="w")
         name.pack(side="left", fill="x", expand=True, padx=14, pady=10)
 
+        folder_btn = ctk.CTkButton(
+            row, text="Carpeta", width=90, height=30,
+            fg_color="transparent", hover_color=COLORS["surface2"],
+            text_color=COLORS["text_dim"], font=FONT_SMALL,
+            command=lambda p=path: self._open_folder(p),
+        )
+        folder_btn.pack(side="right", padx=(0, 14))
+
+        delete_btn = ctk.CTkButton(
+            row, text="Borrar", width=80, height=30,
+            fg_color="transparent", hover_color=COLORS["danger"],
+            text_color=COLORS["danger"], font=FONT_SMALL,
+            command=lambda p=path: self._delete_file(p),
+        )
+        delete_btn.pack(side="right", padx=(0, 4))
+
         try:
             when = datetime.fromtimestamp(mtime).strftime("%d/%m/%Y")
         except (OSError, ValueError):
@@ -250,6 +267,32 @@ class LibraryView(ctk.CTkFrame):
         row.bind("<Button-1>", lambda e, p=path: os.startfile(str(p)))
         name.bind("<Button-1>", lambda e, p=path: os.startfile(str(p)))
         meta.bind("<Button-1>", lambda e, p=path: os.startfile(str(p)))
+
+    def _open_folder(self, path: Path):
+        try:
+            os.startfile(str(path.parent))
+        except OSError as e:
+            show_error(self, "No se pudo abrir",
+                       f"No se pudo abrir la carpeta:\n{e}")
+
+    def _delete_file(self, path: Path):
+        if not ask_confirm(
+            self, "Borrar archivo",
+            f"¿Borrar «{path.name}»?\n\nEsta acción no se puede deshacer.",
+            danger=True, ok_text="Borrar",
+        ):
+            return
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            show_error(self, "No se pudo borrar",
+                       f"No se pudo borrar el archivo:\n{e}\n\n"
+                       "Puede estar abierto o en uso.")
+            return
+        self._entries = [entry for entry in self._entries if entry[0] != path]
+        self._apply_filter()
 
 
 def _human_size(n: int) -> str:
