@@ -6,11 +6,11 @@ import os
 import threading
 import time
 import uuid
+from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from queue import Empty, Queue
 from typing import Callable
 
 from app.core.engine import Engine, TaskResult
@@ -28,6 +28,7 @@ class Status(str, Enum):
     QUEUED = "en cola"
     DOWNLOADING = "descargando"
     PROCESSING = "procesando"
+    PAUSED = "en pausa"
     DONE = "completado"
     ERROR = "error"
     CANCELLED = "cancelado"
@@ -48,6 +49,14 @@ class Task:
     error: str = ""
     output_path: str = ""
     thumbnail_url: str = ""
+    # Marca de tiempo para ordenar el historial entre sesiones.
+    created_at: float = field(default_factory=time.time)
+    # Pausa pedida por el usuario: el motor se detiene y la tarea no se pierde.
+    pause_requested: bool = False
+    # True mientras un worker trabaja en esta tarea.
+    running: bool = False
+    # Reanudar en cuanto el proceso pausado termine de cerrarse.
+    resume_requested: bool = False
     cancel_event: threading.Event = field(default_factory=threading.Event)
     # Evita encolar dos veces la misma tarea (reintentos / restauracion).
     in_queue: bool = False
@@ -56,6 +65,9 @@ class Task:
 
 
 _FINISHED = (Status.DONE, Status.ERROR, Status.CANCELLED)
+_ACTIVE = (Status.QUEUED, Status.DOWNLOADING, Status.PROCESSING, Status.PAUSED)
+# Cuantas tareas terminadas se conservan en disco para el historial.
+HISTORY_LIMIT = 300
 
 
 class DownloadQueue:
@@ -68,12 +80,15 @@ class DownloadQueue:
             self.max_workers = 2
         self.profile_store = profile_store
         self.tasks: dict[str, Task] = {}
-        self._queue: Queue[str | None] = Queue()
+        # Orden real de espera: permite reordenar sin reconstruir la cola.
+        self._pending: deque[str] = deque()
         self._workers: list[threading.Thread] = []
         self._retire = 0
         self._listeners: list[Callable[[Task], None]] = []
         self._running = False
         self._lock = threading.RLock()
+        # Despierta a los workers en cuanto entra trabajo nuevo.
+        self._cond = threading.Condition(self._lock)
         self._restored = False
         self.queue_path: Path = queue_path or (data_dir() / "queue.json")
         # La ventana principal los sobrescribe para respetar los ajustes.
@@ -82,6 +97,46 @@ class DownloadQueue:
         self.proxy_provider: Callable[[], str] = lambda: ""
         # Devuelve True si hay que abrir la carpeta al terminar una descarga.
         self.open_folder_provider: Callable[[], bool] = lambda: False
+
+    # ------------------------------------------------------------ espera
+    def _enqueue_locked(self, task: Task) -> None:
+        """Mete la tarea al final de la espera. Requiere el lock tomado."""
+        if task.in_queue:
+            return
+        task.in_queue = True
+        self._pending.append(task.id)
+        self._cond.notify()
+
+    def _dequeue_locked(self, task_id: str) -> bool:
+        """Saca una tarea de la espera. Requiere el lock tomado."""
+        try:
+            self._pending.remove(task_id)
+        except ValueError:
+            return False
+        task = self.tasks.get(task_id)
+        if task is not None:
+            task.in_queue = False
+        return True
+
+    def pending_ids(self) -> list[str]:
+        """Ids en orden de espera (sin incluir descargas en curso)."""
+        with self._lock:
+            return [
+                tid for tid in self._pending
+                if (task := self.tasks.get(tid)) is not None
+                and task.in_queue and task.status == Status.QUEUED
+            ]
+
+    def find_active(self, url: str) -> Task | None:
+        """Tarea activa o en pausa con la misma URL, si existe."""
+        url = (url or "").strip()
+        if not url:
+            return None
+        with self._lock:
+            for task in self.tasks.values():
+                if task.status in _ACTIVE and task.url.strip() == url:
+                    return task
+        return None
 
     # ------------------------------------------------------------------ API
     def subscribe(self, cb: Callable[[Task], None]):
@@ -95,11 +150,10 @@ class DownloadQueue:
                 pass
 
     def add(self, url: str, profile: DownloadProfile) -> Task:
-        task = Task(url=url, profile=profile, profile_name=profile.name,
-                    in_queue=True)
+        task = Task(url=url, profile=profile, profile_name=profile.name)
         with self._lock:
             self.tasks[task.id] = task
-            self._queue.put(task.id)
+            self._enqueue_locked(task)
         self._notify(task)
         self._save()
         return task
@@ -107,9 +161,12 @@ class DownloadQueue:
     def cancel(self, task_id: str):
         with self._lock:
             task = self.tasks.get(task_id)
-            if task and task.status in (Status.QUEUED, Status.DOWNLOADING,
-                                        Status.PROCESSING):
+            if task and task.status in _ACTIVE:
                 task.cancel_event.set()
+                task.pause_requested = False
+                task.resume_requested = False
+                if task.status in (Status.QUEUED, Status.PAUSED):
+                    self._dequeue_locked(task_id)
                 task.status = Status.CANCELLED
             else:
                 task = None
@@ -121,6 +178,7 @@ class DownloadQueue:
         self.cancel(task_id)
         with self._lock:
             self.tasks.pop(task_id, None)
+            self._dequeue_locked(task_id)
         self._save()
 
     def clear_finished(self):
@@ -129,6 +187,7 @@ class DownloadQueue:
                          if t.status in _FINISHED]
             for tid in to_remove:
                 self.tasks.pop(tid, None)
+                self._dequeue_locked(tid)
         self._save()
 
     def retry(self, task_id: str) -> bool:
@@ -138,6 +197,8 @@ class DownloadQueue:
             if task is None or task.status not in _FINISHED:
                 return False
             task.cancel_event = threading.Event()
+            task.pause_requested = False
+            task.resume_requested = False
             task.status = Status.QUEUED
             task.progress = 0.0
             task.speed = ""
@@ -145,30 +206,115 @@ class DownloadQueue:
             task.error = ""
             task.details = ""
             task.output_path = ""
-            if not task.in_queue:
-                task.in_queue = True
-                self._queue.put(task.id)
+            # Un reintento cuenta como nuevo: aparece arriba en el historial.
+            task.created_at = time.time()
+            self._enqueue_locked(task)
         self._notify(task)
+        self._save()
+        return True
+
+    def pause(self, task_id: str) -> bool:
+        """Pausa una tarea en espera o en curso conservando el progreso."""
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if task is None or task.status not in (
+                Status.QUEUED, Status.DOWNLOADING, Status.PROCESSING
+            ):
+                return False
+            task.pause_requested = True
+            if task.in_queue:
+                self._dequeue_locked(task_id)
+            else:
+                # Ya la tomo un worker (o esta descargando): hay que pararla.
+                task.cancel_event.set()
+            task.status = Status.PAUSED
+        self._notify(task)
+        self._save()
+        return True
+
+    def resume(self, task_id: str) -> bool:
+        """Reanuda una tarea pausada; yt-dlp continua el archivo parcial."""
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if task is None or task.status != Status.PAUSED:
+                return False
+            if task.running:
+                # El proceso anterior aun se esta cerrando: se encola al acabar.
+                task.resume_requested = True
+            else:
+                task.cancel_event = threading.Event()
+                task.pause_requested = False
+                task.status = Status.QUEUED
+                self._enqueue_locked(task)
+        self._notify(task)
+        self._save()
+        return True
+
+    def toggle_pause(self, task_id: str) -> bool:
+        with self._lock:
+            task = self.tasks.get(task_id)
+            paused = task is not None and task.status == Status.PAUSED
+        return self.resume(task_id) if paused else self.pause(task_id)
+
+    def move(self, task_id: str, offset: int) -> bool:
+        """Mueve una tarea en espera ``offset`` posiciones (-1 arriba)."""
+        if offset == 0:
+            return False
+        step = 1 if offset > 0 else -1
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if task is None or task.status != Status.QUEUED or not task.in_queue:
+                return False
+            try:
+                index = self._pending.index(task_id)
+            except ValueError:
+                return False
+            target = index + step
+            if target < 0 or target >= len(self._pending):
+                return False
+            self._pending[index], self._pending[target] = (
+                self._pending[target], self._pending[index],
+            )
         self._save()
         return True
 
     # -------------------------------------------------------- persistencia
     def _serialize_task(self, task: Task) -> dict:
         return {
+            "id": task.id,
             "url": task.url,
             "title": task.title,
             "profile_name": task.profile_name,
             "output_dir": task.profile.output_dir if task.profile else "",
             "status": task.status.value,
             "progress": round(task.progress, 2),
+            "output_path": task.output_path,
+            "error": task.error,
+            # El detalle puede ser enorme; basta con lo ultimo para diagnosticar.
+            "details": (task.details or "")[-4000:],
+            "thumbnail_url": task.thumbnail_url,
+            "created_at": task.created_at,
         }
 
     def _save(self):
-        """Serializa la cola de forma atomica. Nunca lanza excepciones."""
+        """Serializa la cola y el historial de forma atomica.
+
+        Conserva solo las ``HISTORY_LIMIT`` tareas terminadas mas recientes
+        para que el archivo no crezca sin limite. Nunca lanza excepciones.
+        """
         with self._lock:
+            finished = [t for t in self.tasks.values()
+                        if t.status in _FINISHED]
+            overflow = max(0, len(finished) - HISTORY_LIMIT)
+            dropped = {t.id for t in finished[:overflow]}
             payload = {
-                "version": 1,
-                "tasks": [self._serialize_task(t) for t in self.tasks.values()],
+                "version": 2,
+                # Orden real de espera, para respetarlo al reabrir la app.
+                "pending": [tid for tid in self._pending
+                            if tid in self.tasks],
+                "tasks": [self._serialize_task(t)
+                          for t in self.tasks.values()
+                          if t.id not in dropped],
             }
             tmp = self.queue_path.with_suffix(self.queue_path.suffix + ".tmp")
             try:
@@ -200,17 +346,22 @@ class DownloadQueue:
         return DownloadProfile(name=name or "Restaurado")
 
     @staticmethod
-    def _is_finished(status) -> bool:
-        if isinstance(status, Status):
-            return status in _FINISHED
-        if isinstance(status, str):
-            if status in {s.value for s in _FINISHED}:
-                return True
-            return status.upper() in {"DONE", "ERROR", "CANCELLED"}
-        return False
+    def _status_from(value) -> Status:
+        """Convierte el estado guardado (texto o enum) en un ``Status``."""
+        if isinstance(value, Status):
+            return value
+        text = str(value or "").strip()
+        for status in Status:
+            if text.lower() in (status.value.lower(), status.name.lower()):
+                return status
+        return Status.QUEUED
 
     def restore(self) -> int:
-        """Restaura tareas pendientes desde queue.json (una sola vez)."""
+        """Restaura la cola y el historial desde queue.json (una sola vez).
+
+        Devuelve cuantas tareas se cargaron. Las terminadas se muestran como
+        historial y no se vuelven a descargar; las pendientes se encolan.
+        """
         with self._lock:
             if self._restored:
                 return 0
@@ -226,13 +377,16 @@ class DownloadQueue:
         entries = data.get("tasks", []) if isinstance(data, dict) else data
         if not isinstance(entries, list):
             return 0
+        saved_order = data.get("pending", []) if isinstance(data, dict) else []
+        if not isinstance(saved_order, list):
+            saved_order = []
 
         restored: list[Task] = []
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
             url = str(entry.get("url", "")).strip()
-            if not url or self._is_finished(entry.get("status")):
+            if not url:
                 continue
             profile_name = str(entry.get("profile_name", "") or "")
             profile = self._resolve_profile(profile_name)
@@ -242,24 +396,56 @@ class DownloadQueue:
             if saved_output:
                 profile = deepcopy(profile)
                 profile.output_dir = saved_output
+
+            status = self._status_from(entry.get("status"))
+            try:
+                created_at = float(entry.get("created_at") or time.time())
+            except (TypeError, ValueError):
+                created_at = time.time()
+            try:
+                progress = float(entry.get("progress") or 0.0)
+            except (TypeError, ValueError):
+                progress = 0.0
+
             task = Task(
+                id=str(entry.get("id") or "") or uuid.uuid4().hex[:8],
                 url=url,
                 title=str(entry.get("title", "") or ""),
                 profile=profile,
                 profile_name=profile.name or profile_name,
+                created_at=created_at,
             )
-            # Toda tarea restaurada vuelve a la cola como pendiente.
-            task.status = Status.QUEUED
-            task.progress = 0.0
-            task.in_queue = True
+            task.output_path = str(entry.get("output_path", "") or "")
+            task.error = str(entry.get("error", "") or "")
+            task.details = str(entry.get("details", "") or "")
+            task.thumbnail_url = str(entry.get("thumbnail_url", "") or "")
+
+            if status in _FINISHED:
+                task.status = status
+                task.progress = 100.0 if status == Status.DONE else progress
+            elif status == Status.PAUSED:
+                task.status = Status.PAUSED
+                task.progress = progress
+            else:
+                # Cualquier otro estado guardado vuelve a la cola.
+                task.status = Status.QUEUED
+                task.progress = 0.0
+
             with self._lock:
                 self.tasks[task.id] = task
-                self._queue.put(task.id)
             restored.append(task)
 
+        # Encola respetando el orden guardado; el resto, detras.
+        with self._lock:
+            order = [str(tid) for tid in saved_order]
+            known = set(order)
+            order += [tid for tid in self.tasks if tid not in known]
+            for tid in order:
+                task = self.tasks.get(tid)
+                if task is not None and task.status == Status.QUEUED:
+                    self._enqueue_locked(task)
         for task in restored:
             self._notify(task)
-        # Deja en disco solo lo pendiente para no re-restaurar tareas acabadas.
         self._save()
         return len(restored)
 
@@ -269,6 +455,11 @@ class DownloadQueue:
             if self._running:
                 return
             self._running = True
+            # Reactiva pendientes que quedaron marcadas al cerrar la app.
+            for task in self.tasks.values():
+                if task.status == Status.QUEUED:
+                    task.cancel_event = threading.Event()
+                    self._enqueue_locked(task)
             self._workers = [t for t in self._workers if t.is_alive()]
             while len(self._workers) < self.max_workers:
                 self._spawn_worker()
@@ -296,9 +487,11 @@ class DownloadQueue:
                 self._retire = 0
                 while len(self._workers) < n:
                     self._spawn_worker()
+                self._cond.notify_all()
             elif n < alive:
                 # Los workers comprueban este contador al quedar libres.
                 self._retire = alive - n
+                self._cond.notify_all()
 
     def stop(self, grace: float = 2.0):
         """Detiene los workers y los procesos de descarga sin perder la cola.
@@ -313,6 +506,7 @@ class DownloadQueue:
             for task in self.tasks.values():
                 if task.status in active:
                     task.cancel_event.set()
+            self._cond.notify_all()
         self._save()
 
         deadline = time.monotonic() + max(0.0, grace)
@@ -326,24 +520,23 @@ class DownloadQueue:
     def _worker(self):
         while True:
             with self._lock:
+                while (self._running and self._retire == 0
+                       and not self._pending):
+                    self._cond.wait(timeout=0.25)
                 if not self._running:
                     break
                 if self._retire > 0:
                     self._retire -= 1
                     break
-            try:
-                task_id = self._queue.get(timeout=0.25)
-            except Empty:
-                continue
-            if task_id is None:
-                break
-            if not self._running:
-                continue
-            with self._lock:
+                if not self._pending:
+                    continue
+                task_id = self._pending.popleft()
                 task = self.tasks.get(task_id)
                 if task is not None:
                     task.in_queue = False
-            if not task or task.cancel_event.is_set():
+            if task is None:
+                continue
+            if task.status != Status.QUEUED or task.cancel_event.is_set():
                 continue
             self._process(task)
 
@@ -411,6 +604,14 @@ class DownloadQueue:
             pass
 
     def _process(self, task: Task):
+        # Pudo pausarse/eliminarse entre el pop y este punto.
+        if task.pause_requested:
+            task.status = Status.PAUSED
+            self._notify(task)
+            self._save()
+            return
+        if task.cancel_event.is_set():
+            return
         if task.profile is None:
             task.status = Status.ERROR
             task.error = "perfil no disponible"
@@ -420,6 +621,8 @@ class DownloadQueue:
 
         task.profile = self._effective_profile(task.profile)
 
+        with self._lock:
+            task.running = True
         task.status = Status.DOWNLOADING
         self._notify(task)
         self._save()
@@ -435,7 +638,7 @@ class DownloadQueue:
             task.speed = d.get("speed", "")
             task.eta = d.get("eta", "")
             task.total = d.get("total", "")
-            if d.get("phase") == "procesando":
+            if d.get("phase") == "procesando" and not task.pause_requested:
                 task.status = Status.PROCESSING
             self._notify(task)
             # Persistir el avance como maximo cada 3 s para no saturar el disco.
@@ -447,19 +650,29 @@ class DownloadQueue:
         def log(msg):
             pass
 
-        result: TaskResult = self.engine.download(
-            task.url, task.profile, progress, log, task.cancel_event
-        )
+        try:
+            result: TaskResult = self.engine.download(
+                task.url, task.profile, progress, log, task.cancel_event
+            )
+        except Exception as exc:
+            result = TaskResult(ok=False, error=str(exc), details=str(exc))
 
-        if task.cancel_event.is_set():
+        if task.pause_requested:
+            # El usuario pulso pausa: ni error ni cancelacion definitiva.
+            task.status = Status.PAUSED
             task.details = ""
-            if self._running:
-                task.status = Status.CANCELLED
-            else:
+            task.speed = ""
+            task.eta = ""
+        elif task.cancel_event.is_set():
+            task.details = ""
+            if not self._running:
                 # Cierre de la app: se reanuda en la proxima ejecucion.
                 task.status = Status.QUEUED
                 task.progress = 0.0
                 task.error = ""
+                task.cancel_event = threading.Event()
+            else:
+                task.status = Status.CANCELLED
         elif result.ok:
             task.status = Status.DONE
             task.details = ""
@@ -473,6 +686,16 @@ class DownloadQueue:
             task.status = Status.ERROR
             task.error = result.error
             task.details = result.details
+
+        with self._lock:
+            task.running = False
+            if task.resume_requested:
+                # Se pulso Reanudar mientras el proceso se cerraba.
+                task.resume_requested = False
+                task.pause_requested = False
+                task.cancel_event = threading.Event()
+                task.status = Status.QUEUED
+                self._enqueue_locked(task)
         self._notify(task)
         self._save()
 

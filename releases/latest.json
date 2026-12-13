@@ -1,12 +1,12 @@
 {
-  "version": "2.2.1",
+  "version": "2.3.0",
   "channel": "stable",
-  "published_at": "2026-12-13T02:55:18+00:00",
-  "changelog": "- La ventana ya usa el icono de MusicaDL dentro del ejecutable.\n- El desplegable de perfiles se sincroniza al crear, renombrar, duplicar o borrar uno.\n- Aviso real al salir de Perfiles con cambios sin guardar.\n- \"Abrir\" ya no puede abrir otra cancion cuando hay varias descargas en paralelo.\n- La Biblioteca escanea y dibuja en segundo plano: la ventana no se congela.\n- Si el toast de Windows falla, la notificacion se ignora (sin cuadro modal).\n- Al cerrar la app se terminan siempre las descargas en curso.\n- \"Actualizar motores ahora\" descarga solo lo que falta, no todo.",
+  "published_at": "2026-12-13T04:44:46+00:00",
+  "changelog": "- Buscador en Descargas por título o URL, con filtros por estado (en curso, en pausa, completadas, errores y canceladas).\n- Pausar y reanudar descargas: el archivo parcial se conserva y continúa donde iba.\n- Reordenar la cola con Subir/Bajar y ver el orden real de espera al instante.\n- Historial persistente: las descargas terminadas siguen ahí al reabrir la app.\n- Aviso de enlaces duplicados o no válidos antes de encolar.\n- Biblioteca con búsqueda por nombre, orden por fecha, nombre o tamaño y metadatos de cada archivo.\n- Nuevos atajos: Ctrl+F para buscar y Espacio para pausar o reanudar.\n- La interfaz responde mejor con muchas tareas: actualizaciones por lotes y búsqueda con retardo.",
   "downloads": {
     "windows-x64": {
-      "url": "https://github.com/Neffex010/musicaDL/releases/download/v2.2.1/MusicaDL-2.2.1.zip",
-      "sha256": "d7a0969999e7208f9425294c4e6a68815fe88ed086935ce53d6c3d380036141a"
+      "url": "https://github.com/Neffex010/musicaDL/releases/download/v2.3.0/MusicaDL-2.3.0.zip",
+      "sha256": "8bdc0f28bcc50a6ba3d79a51b88678e0b01b0d18ff809b7d717b188a877e7306"
     }
   },
   "engines": {

@@ -3,11 +3,22 @@
 Descargador de música de escritorio para Windows, portable y con interfaz propia.
 
 - Descarga audio de YouTube (y otros sitios compatibles con `yt-dlp`) en MP3, M4A, FLAC u Opus.
-- Cola con varios trabajos en paralelo, pausa, reintentos y detalle de errores.
+- Cola con varios trabajos en paralelo: pausar y reanudar, reordenar, reintentos y detalle de errores.
 - Perfiles de descarga reutilizables (calidad, carpeta de salida, formato).
-- Biblioteca local con miniaturas y apertura rápida de archivos.
+- Buscador y filtros por estado, con historial que se conserva entre sesiones.
+- Biblioteca local con búsqueda, orden por fecha o tamaño y apertura rápida de archivos.
+- Aviso de enlaces duplicados o no válidos antes de encolar.
 - Atajos de teclado, enlaces `musicaDL://` y una sola instancia de la app.
 - Actualizaciones automáticas de la app y de los motores (`yt-dlp`, `ffmpeg`).
+
+## Atajos
+
+- `Ctrl+V`: pegar y encolar la URL del portapapeles.
+- `Ctrl+Enter`: añadir la URL escrita.
+- `Ctrl+F`: buscar en Descargas.
+- `Espacio`: pausar o reanudar las tareas seleccionadas.
+- `Supr`: cancelar las tareas seleccionadas.
+- `Ctrl+L`: limpiar las tareas terminadas.
 
 ## Requisitos
 
@@ -32,10 +43,10 @@ Los motores (`yt-dlp` y `ffmpeg`) se descargan la primera vez:
 
 ```powershell
 .\.venv\Scripts\pip install pyinstaller
-.\.venv\Scripts\python.exe release.py --version 2.2.0 --changelog "Notas de la version"
+.\.venv\Scripts\python.exe release.py --version 2.3.0 --changelog "Notas de la version"
 ```
 
-El resultado queda en `dist\MusicaDL` y el paquete en `releases\MusicaDL-2.2.0.zip`.
+El resultado queda en `dist\MusicaDL` y el paquete en `releases\MusicaDL-2.3.0.zip`.
 El manifiesto de actualización se escribe en `releases\latest.json`; revisa
 [`releases/README.md`](releases/README.md) para publicarlo.
 

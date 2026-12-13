@@ -3,17 +3,19 @@ from __future__ import annotations
 
 import os
 import threading
+from datetime import datetime
 from pathlib import Path
 
 import customtkinter as ctk
 
-from app.ui.theme import COLORS, FONT, FONT_SMALL, FONT_BOLD, FONT_HEADER
+from app.ui.theme import COLORS, FONT, FONT_SMALL, FONT_HEADER
 
 AUDIO_EXTS = {".mp3", ".m4a", ".opus", ".flac", ".wav", ".ogg",
               ".mp4", ".mkv", ".webm"}
-MAX_FILES = 500
+MAX_FILES = 2000
 # Tarjetas creadas por ciclo del bucle de eventos: mantiene la ventana fluida.
 RENDER_CHUNK = 40
+SORT_MODES = ("Más recientes", "Más antiguos", "Nombre A-Z", "Tamaño (mayor)")
 
 
 class LibraryView(ctk.CTkFrame):
@@ -22,6 +24,11 @@ class LibraryView(ctk.CTkFrame):
         self.app = app
         # Identifica el escaneo vigente: los resultados viejos se descartan.
         self._scan_id = 0
+        # Identifica el filtrado/render vigente.
+        self._view_id = 0
+        self._entries: list[tuple[Path, float, int]] = []
+        self._last_path = ""
+        self._filter_job = None
         self._build()
         self.after(100, self._scan)
 
@@ -33,7 +40,7 @@ class LibraryView(ctk.CTkFrame):
                      text_color=COLORS["text"]).pack(side="left")
 
         bar = ctk.CTkFrame(self, fg_color=COLORS["surface"], corner_radius=12)
-        bar.pack(fill="x", pady=(0, 14))
+        bar.pack(fill="x", pady=(0, 10))
 
         self.path_var = ctk.StringVar(
             value=self.app.config_store.get().default_output_dir
@@ -52,8 +59,28 @@ class LibraryView(ctk.CTkFrame):
             bar, text="Escanear", width=120, height=42,
             fg_color=COLORS["primary"], hover_color=COLORS["primary_h"],
             text_color=COLORS["on_primary"],
-            font=FONT_BOLD, command=self._scan)
+            font=FONT, command=self._scan)
         self.scan_btn.pack(side="left", padx=(0, 14), pady=12)
+
+        filters = ctk.CTkFrame(self, fg_color="transparent")
+        filters.pack(fill="x", pady=(0, 10))
+
+        self.search_var = ctk.StringVar()
+        self.search_entry = ctk.CTkEntry(
+            filters, textvariable=self.search_var,
+            placeholder_text="Buscar por nombre...",
+            height=38, font=FONT,
+        )
+        self.search_entry.pack(side="left", fill="x", expand=True)
+        self.search_var.trace_add("write", lambda *_a: self._schedule_filter())
+
+        self.sort_menu = ctk.CTkOptionMenu(
+            filters, values=list(SORT_MODES), width=190, height=38,
+            font=FONT, dynamic_resizing=False,
+            command=lambda _v: self._apply_filter(),
+        )
+        self.sort_menu.set(SORT_MODES[0])
+        self.sort_menu.pack(side="left", padx=(8, 0))
 
         self.list_frame = ctk.CTkScrollableFrame(self, fg_color=COLORS["bg"])
         self.list_frame.pack(fill="both", expand=True)
@@ -85,32 +112,33 @@ class LibraryView(ctk.CTkFrame):
             pass
 
         def work():
-            files: list[Path] = []
+            entries: list[tuple[Path, float, int]] = []
             error = ""
             if not path.exists():
                 error = "La carpeta no existe."
             else:
                 try:
-                    entries: list[tuple[float, Path]] = []
                     for f in path.rglob("*"):
                         try:
                             if f.is_file() and f.suffix.lower() in AUDIO_EXTS:
-                                entries.append((f.stat().st_mtime, f))
+                                stat = f.stat()
+                                entries.append((f, stat.st_mtime, stat.st_size))
                         except OSError:
                             continue
-                    entries.sort(reverse=True)
-                    files = [f for _, f in entries[:MAX_FILES]]
+                    entries.sort(key=lambda e: e[1], reverse=True)
+                    entries = entries[:MAX_FILES]
                 except OSError as e:
                     error = f"No se pudo leer la carpeta: {e}"
 
             try:
-                self.after(0, lambda: self._show(files, path, error, scan_id))
+                self.after(0, lambda: self._show(entries, path, error, scan_id))
             except Exception:
                 pass
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _show(self, files: list[Path], path: Path, error: str, scan_id: int):
+    def _show(self, entries: list[tuple[Path, float, int]], path: Path,
+              error: str, scan_id: int):
         if scan_id != self._scan_id or not self.winfo_exists():
             return
         try:
@@ -119,52 +147,115 @@ class LibraryView(ctk.CTkFrame):
             pass
 
         if error:
+            self._entries = []
+            self._last_path = str(path)
+            self.count_label.configure(text=error)
             ctk.CTkLabel(self.list_frame, text=error, font=FONT,
                          text_color=COLORS["text_dim"]).pack(pady=20)
-            self.count_label.configure(text=error)
             return
 
-        self.count_label.configure(text=f"{len(files)} archivo(s) en {path}")
-        if not files:
-            ctk.CTkLabel(self.list_frame,
-                         text="No se encontraron archivos de audio o video.",
-                         font=FONT, text_color=COLORS["text_dim"]).pack(pady=20)
-            return
-        self._render(files, 0, scan_id)
+        self._entries = entries
+        self._last_path = str(path)
+        self._apply_filter()
 
-    def _render(self, files: list[Path], start: int, scan_id: int):
-        if scan_id != self._scan_id or not self.winfo_exists():
-            return
-        end = min(start + RENDER_CHUNK, len(files))
-        for f in files[start:end]:
+    # ---------------------------------------------------------- filtro/orden
+    def _schedule_filter(self):
+        """Espera a que el usuario deje de escribir antes de filtrar."""
+        if self._filter_job is not None:
             try:
-                self._add_row(f)
+                self.after_cancel(self._filter_job)
+            except Exception:
+                pass
+        try:
+            self._filter_job = self.after(150, self._apply_filter)
+        except Exception:
+            self._filter_job = None
+
+    def _apply_filter(self):
+        self._filter_job = None
+        self._view_id += 1
+        view_id = self._view_id
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+
+        for w in self.list_frame.winfo_children():
+            w.destroy()
+
+        query = self.search_var.get().strip().lower()
+        entries = [
+            e for e in self._entries
+            if not query or query in e[0].name.lower()
+        ]
+        mode = self.sort_menu.get()
+        if mode == "Más antiguos":
+            entries.sort(key=lambda e: e[1])
+        elif mode == "Nombre A-Z":
+            entries.sort(key=lambda e: e[0].name.lower())
+        elif mode == "Tamaño (mayor)":
+            entries.sort(key=lambda e: e[2], reverse=True)
+        else:
+            entries.sort(key=lambda e: e[1], reverse=True)
+
+        total = len(self._entries)
+        if not entries:
+            text = "No hay archivos de audio o video."
+            if query:
+                text = "Ningún archivo coincide con la búsqueda."
+            ctk.CTkLabel(self.list_frame, text=text, font=FONT,
+                         text_color=COLORS["text_dim"]).pack(pady=20)
+            self.count_label.configure(text=f"0 de {total} archivo(s)")
+            return
+
+        if query or len(entries) != total:
+            count = f"{len(entries)} de {total} archivo(s) en {self._last_path}"
+        else:
+            count = f"{total} archivo(s) en {self._last_path}"
+        self.count_label.configure(text=count)
+        self._render(entries, 0, view_id)
+
+    def _render(self, entries: list[tuple[Path, float, int]], start: int,
+                view_id: int):
+        if view_id != self._view_id or not self.winfo_exists():
+            return
+        end = min(start + RENDER_CHUNK, len(entries))
+        for item in entries[start:end]:
+            try:
+                self._add_row(item)
             except Exception:
                 continue
-        if end < len(files):
-            self.after(1, lambda: self._render(files, end, scan_id))
+        if end < len(entries):
+            self.after(1, lambda: self._render(entries, end, view_id))
 
-    def _add_row(self, f: Path):
+    def _add_row(self, item: tuple[Path, float, int]):
+        path, mtime, size = item
         row = ctk.CTkFrame(self.list_frame, fg_color=COLORS["surface"],
                            corner_radius=10)
         row.pack(fill="x", pady=3, padx=2)
-        name = ctk.CTkLabel(row, text=f.name, font=FONT,
+        name = ctk.CTkLabel(row, text=path.name, font=FONT,
                             text_color=COLORS["text"], anchor="w")
         name.pack(side="left", fill="x", expand=True, padx=14, pady=10)
+
         try:
-            size_text = _human_size(f.stat().st_size)
-        except OSError:
-            size_text = ""
-        size = ctk.CTkLabel(row, text=size_text,
-                            font=FONT_SMALL, text_color=COLORS["text_dim"])
-        size.pack(side="right", padx=(0, 14))
-        row.bind("<Button-1>", lambda e, p=f: os.startfile(str(p)))
-        name.bind("<Button-1>", lambda e, p=f: os.startfile(str(p)))
+            when = datetime.fromtimestamp(mtime).strftime("%d/%m/%Y")
+        except (OSError, ValueError):
+            when = ""
+        meta_text = f"{_human_size(size)}  ·  {when}" if when else _human_size(size)
+        meta = ctk.CTkLabel(row, text=meta_text, font=FONT_SMALL,
+                            text_color=COLORS["text_dim"])
+        meta.pack(side="right", padx=(0, 14))
+
+        row.bind("<Button-1>", lambda e, p=path: os.startfile(str(p)))
+        name.bind("<Button-1>", lambda e, p=path: os.startfile(str(p)))
+        meta.bind("<Button-1>", lambda e, p=path: os.startfile(str(p)))
 
 
 def _human_size(n: int) -> str:
-    for u in ("B", "KB", "MB", "GB"):
-        if n < 1024:
-            return f"{n:.1f} {u}"
-        n /= 1024
-    return f"{n:.1f} TB"
+    value = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024:
+            return f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TB"

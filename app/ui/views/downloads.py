@@ -2,15 +2,43 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import customtkinter as ctk
 from copy import deepcopy
 from pathlib import Path
+from queue import Empty, SimpleQueue
+from urllib.parse import urlparse
 
 from app.ui.theme import COLORS, FONT, FONT_SMALL, FONT_BOLD, FONT_HEADER
 from app.core.queue import Task, Status
-from app.ui.widgets.dialogs import show_details, show_error
+from app.ui.widgets.dialogs import show_details, show_error, show_info
 from app.utils.paths import cache_dir
+
+
+def _is_web_url(value: str) -> bool:
+    """True si el texto parece un enlace http(s) con destino."""
+    try:
+        parsed = urlparse((value or "").strip())
+    except Exception:
+        return False
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
+def _normalize_url(value: str) -> str:
+    """Devuelve la URL lista para encolar, o ``""`` si no es valida.
+
+    Acepta ``youtube.com/watch?v=...`` y le anade el esquema, que es lo que
+    suele pegar el usuario desde la barra del navegador.
+    """
+    text = (value or "").strip()
+    if not text:
+        return ""
+    if "://" not in text and re.match(
+        r"^[\w.-]+\.[a-z]{2,}(?:[/?#]|$)", text, re.IGNORECASE
+    ):
+        text = "https://" + text
+    return text if _is_web_url(text) else ""
 
 
 class DownloadsView(ctk.CTkFrame):
@@ -22,6 +50,11 @@ class DownloadsView(ctk.CTkFrame):
         self._thumb_loading: set[str] = set()
         self._thumb_loaded: set[str] = set()
         self._thumb_failed: set[str] = set()
+        self._reorder_pending = False
+        # Cola segura entre hilos para no crear cientos de tarjetas de golpe.
+        self._incoming: SimpleQueue[Task] = SimpleQueue()
+        self._drain_scheduled = False
+        self._search_job = None
         self._build()
         self._bind_hotkeys()
         self.app.queue.subscribe(self._on_task_update)
@@ -66,13 +99,54 @@ class DownloadsView(ctk.CTkFrame):
             font=FONT, command=self._paste_urls,
         ).pack(side="left", padx=(0, 14), pady=12)
 
+        filters = ctk.CTkFrame(self, fg_color="transparent")
+        filters.pack(fill="x", pady=(0, 8))
+
+        self.search_var = ctk.StringVar()
+        self.search_entry = ctk.CTkEntry(
+            filters, textvariable=self.search_var,
+            placeholder_text="Buscar por titulo o URL...",
+            height=38, font=FONT,
+        )
+        self.search_entry.pack(side="left", fill="x", expand=True)
+        self.search_var.trace_add("write", lambda *_a: self._schedule_search())
+
+        self.filter_menu = ctk.CTkOptionMenu(
+            filters,
+            values=["Todas", "En curso", "En pausa", "Completadas",
+                    "Errores", "Canceladas"],
+            width=150, height=38, font=FONT, dynamic_resizing=False,
+            command=lambda _v: self._schedule_reorder(),
+        )
+        self.filter_menu.set("Todas")
+        self.filter_menu.pack(side="left", padx=(8, 0))
+
+        self.order_menu = ctk.CTkOptionMenu(
+            filters, values=["Orden de la cola", "Recientes primero",
+                             "Antiguas primero"],
+            width=190, height=38, font=FONT, dynamic_resizing=False,
+            command=lambda _v: self._schedule_reorder(),
+        )
+        self.order_menu.set("Orden de la cola")
+        self.order_menu.pack(side="left", padx=(8, 0))
+
         tools = ctk.CTkFrame(self, fg_color="transparent")
         tools.pack(fill="x", pady=(0, 10))
         ctk.CTkButton(
-            tools, text="Limpiar completadas", width=180, height=36,
+            tools, text="Subir", width=80, height=36,
+            fg_color=COLORS["surface2"], hover_color=COLORS["border"],
+            font=FONT_SMALL, command=lambda: self._move_selected(-1),
+        ).pack(side="left")
+        ctk.CTkButton(
+            tools, text="Bajar", width=80, height=36,
+            fg_color=COLORS["surface2"], hover_color=COLORS["border"],
+            font=FONT_SMALL, command=lambda: self._move_selected(1),
+        ).pack(side="left", padx=(6, 0))
+        ctk.CTkButton(
+            tools, text="Limpiar terminadas", width=180, height=36,
             fg_color=COLORS["surface2"], hover_color=COLORS["border"],
             font=FONT_SMALL, command=self._clear_finished,
-        ).pack(side="left")
+        ).pack(side="left", padx=(6, 0))
         self.count_label = ctk.CTkLabel(
             tools, text="0 tareas", font=FONT_SMALL, text_color=COLORS["text_dim"]
         )
@@ -96,6 +170,8 @@ class DownloadsView(ctk.CTkFrame):
             ("<Control-KP_Enter>", self._on_ctrl_enter),
             ("<Delete>", self._on_delete),
             ("<Control-l>", self._on_ctrl_l),
+            ("<space>", self._on_space),
+            ("<Control-f>", self._on_ctrl_f),
         )
         for sequence, handler in bindings:
             try:
@@ -107,7 +183,8 @@ class DownloadsView(ctk.CTkFrame):
         try:
             top = self.winfo_toplevel()
             for sequence in ("<Control-v>", "<Control-Return>",
-                             "<Control-KP_Enter>", "<Delete>", "<Control-l>"):
+                             "<Control-KP_Enter>", "<Delete>", "<Control-l>",
+                             "<space>", "<Control-f>"):
                 try:
                     top.unbind_all(sequence)
                 except Exception:
@@ -185,6 +262,28 @@ class DownloadsView(ctk.CTkFrame):
         self._clear_finished()
         return "break"
 
+    def _typing(self) -> bool:
+        """True si el foco esta en un campo de texto (URL o busqueda)."""
+        return self._focus_in(self.url_entry) or self._focus_in(self.search_entry)
+
+    def _on_space(self, event=None):
+        if not self._hotkeys_active(event) or self._typing():
+            return None
+        if not self.selected:
+            return None
+        for task_id in list(self.selected):
+            self.app.queue.toggle_pause(task_id)
+        return "break"
+
+    def _on_ctrl_f(self, event=None):
+        if not self._hotkeys_active(event):
+            return None
+        try:
+            self.search_entry.focus_set()
+        except Exception:
+            pass
+        return "break"
+
     # ------------------------------------------------------------ acciones
     def _add_urls(self):
         text = self.url_entry.get().strip()
@@ -220,8 +319,37 @@ class DownloadsView(ctk.CTkFrame):
                 Path.home() / "Music" / "MusicaDL"
             )
 
-        for url in urls:
+        valid: list[str] = []
+        invalid: list[str] = []
+        duplicates: list[str] = []
+        seen: set[str] = set()
+        for raw in urls:
+            url = _normalize_url(raw)
+            if not url:
+                invalid.append(raw)
+                continue
+            if url in seen or self.app.queue.find_active(url) is not None:
+                duplicates.append(url)
+                continue
+            seen.add(url)
+            valid.append(url)
+
+        for url in valid:
             self.app.queue.add(url, profile)
+
+        if invalid or duplicates:
+            parts = []
+            if valid:
+                parts.append(f"Se anadieron {len(valid)} descarga(s).")
+            if duplicates:
+                parts.append(
+                    "Ya estaban en la cola:\n" + "\n".join(duplicates[:5])
+                )
+            if invalid:
+                parts.append(
+                    "Enlaces no validos:\n" + "\n".join(invalid[:5])
+                )
+            show_info(self, "Anadir descargas", "\n\n".join(parts))
 
     def _paste_urls(self):
         try:
@@ -265,25 +393,58 @@ class DownloadsView(ctk.CTkFrame):
                 w["frame"].destroy()
                 del self.task_widgets[tid]
         self.app.queue.clear_finished()
-        self._update_count()
+        self._schedule_reorder()
 
     # -------------------------------------------------------------- eventos
     def _on_task_update(self, task: Task):
-        self.after(0, lambda: self._apply_task_update(task))
+        self._incoming.put(task)
+        if self._drain_scheduled:
+            return
+        self._drain_scheduled = True
+        try:
+            self.after(0, self._drain_updates)
+        except Exception:
+            self._drain_scheduled = False
+
+    def _drain_updates(self):
+        self._drain_scheduled = False
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        for _ in range(40):
+            try:
+                task = self._incoming.get_nowait()
+            except Empty:
+                break
+            self._apply_task_update(task)
+        if not self._incoming.empty():
+            self._drain_scheduled = True
+            self.after(1, self._drain_updates)
 
     def _sync_existing(self):
         for task in list(self.app.queue.tasks.values()):
-            self._apply_task_update(task)
+            self._on_task_update(task)
 
     def _apply_task_update(self, task: Task):
         if task.id not in self.app.queue.tasks:
             return
-        if task.id not in self.task_widgets:
+        widget = self.task_widgets.get(task.id)
+        created = widget is None
+        previous = widget.get("status_value") if widget else None
+        previous_title = widget.get("title_value") if widget else None
+        if created:
             self._create_task_widget(task)
         self._update_task_widget(task)
         if task.thumbnail_url:
             self._ensure_thumbnail(task)
-        self._update_count()
+        widget = self.task_widgets.get(task.id)
+        if widget is not None:
+            widget["status_value"] = task.status
+            widget["title_value"] = task.title
+        if created or previous != task.status or previous_title != task.title:
+            self._schedule_reorder()
 
     # ------------------------------------------------------------ seleccion
     def _bind_select(self, widget, task_id: str):
@@ -369,6 +530,13 @@ class DownloadsView(ctk.CTkFrame):
             command=lambda tid=task.id: self.app.queue.retry(tid),
         )
 
+        pause_btn = ctk.CTkButton(
+            top, text="Pausar", width=90, height=30,
+            fg_color="transparent", hover_color=COLORS["surface2"],
+            text_color=COLORS["text_dim"], font=FONT_SMALL,
+            command=lambda tid=task.id: self._toggle_pause(tid),
+        )
+
         detail_btn = ctk.CTkButton(
             top, text="Detalle", width=90, height=30,
             fg_color="transparent", hover_color=COLORS["surface2"],
@@ -398,7 +566,8 @@ class DownloadsView(ctk.CTkFrame):
             "frame": card, "row": row, "thumb": thumb, "title": title,
             "bar": bar, "status": status, "info": info,
             "cancel": cancel_btn, "folder": folder_btn, "retry": retry_btn,
-            "detail": detail_btn, "thumb_image": None,
+            "pause": pause_btn, "detail": detail_btn, "thumb_image": None,
+            "status_value": task.status, "title_value": task.title,
         }
 
         for widget in (card, row, thumb, body, top, title, bar, bottom,
@@ -437,6 +606,11 @@ class DownloadsView(ctk.CTkFrame):
             w["info"].configure(text=f"error: {task.error[:60]}", text_color=COLORS["danger"])
             w["bar"].configure(progress_color=COLORS["danger"])
             w["status"].configure(text_color=COLORS["danger"])
+        elif task.status == Status.PAUSED:
+            detail = f"{task.progress:.1f}% en pausa"
+            w["info"].configure(text=detail, text_color=COLORS["warning"])
+            w["bar"].configure(progress_color=COLORS["warning"])
+            w["status"].configure(text_color=COLORS["warning"])
         elif task.status == Status.CANCELLED:
             w["info"].configure(text="cancelado", text_color=COLORS["text_dim"])
             w["bar"].configure(progress_color=COLORS["text_dim"])
@@ -449,19 +623,39 @@ class DownloadsView(ctk.CTkFrame):
 
     def _update_actions(self, w: dict, task: Task):
         """Muestra solo los botones utiles para el estado de la tarea."""
-        for key in ("cancel", "folder", "retry", "detail"):
+        for key in ("cancel", "folder", "retry", "detail", "pause"):
             try:
                 w[key].pack_forget()
             except Exception:
                 pass
 
-        if task.status in (Status.QUEUED, Status.DOWNLOADING, Status.PROCESSING):
+        if task.status in (Status.QUEUED, Status.DOWNLOADING,
+                           Status.PROCESSING):
             w["cancel"].configure(
                 text="X", width=36,
                 hover_color=COLORS["danger"], text_color=COLORS["text_dim"],
                 command=lambda: self.app.queue.cancel(task.id),
             )
             w["cancel"].pack(side="right")
+            w["pause"].configure(
+                text="Pausar", width=90,
+                hover_color=COLORS["surface2"], text_color=COLORS["text_dim"],
+                command=lambda: self._toggle_pause(task.id),
+            )
+            w["pause"].pack(side="right", padx=(0, 4))
+        elif task.status == Status.PAUSED:
+            w["cancel"].configure(
+                text="X", width=36,
+                hover_color=COLORS["danger"], text_color=COLORS["text_dim"],
+                command=lambda: self.app.queue.cancel(task.id),
+            )
+            w["cancel"].pack(side="right")
+            w["pause"].configure(
+                text="Reanudar", width=100,
+                hover_color=COLORS["surface2"], text_color=COLORS["primary"],
+                command=lambda: self._toggle_pause(task.id),
+            )
+            w["pause"].pack(side="right", padx=(0, 4))
         elif task.status == Status.DONE:
             w["cancel"].configure(
                 text="Abrir", width=70,
@@ -477,6 +671,112 @@ class DownloadsView(ctk.CTkFrame):
             w["retry"].pack(side="right")
             if task.status == Status.ERROR and task.details:
                 w["detail"].pack(side="right", padx=(0, 4))
+
+    def _toggle_pause(self, task_id: str):
+        self.app.queue.toggle_pause(task_id)
+
+    def _move_selected(self, direction: int):
+        """Mueve las tareas seleccionadas dentro de la cola de espera."""
+        pending = self.app.queue.pending_ids()
+        selected = [tid for tid in pending if tid in self.selected]
+        if not selected:
+            return
+        if direction < 0:
+            for task_id in selected:
+                self.app.queue.move(task_id, -1)
+        else:
+            for task_id in reversed(selected):
+                self.app.queue.move(task_id, 1)
+        self._schedule_reorder()
+
+    # -------------------------------------------------------- busqueda/filtros
+    def _matches(self, task: Task) -> bool:
+        query = self.search_var.get().strip().lower()
+        if query:
+            haystack = f"{task.title}\n{task.url}".lower()
+            if query not in haystack:
+                return False
+        mode = self.filter_menu.get()
+        if mode == "En curso":
+            return task.status in (Status.QUEUED, Status.DOWNLOADING,
+                                   Status.PROCESSING)
+        if mode == "En pausa":
+            return task.status == Status.PAUSED
+        if mode == "Completadas":
+            return task.status == Status.DONE
+        if mode == "Errores":
+            return task.status == Status.ERROR
+        if mode == "Canceladas":
+            return task.status == Status.CANCELLED
+        return True
+
+    def _schedule_search(self):
+        """Espera a que el usuario deje de escribir antes de filtrar."""
+        if self._search_job is not None:
+            try:
+                self.after_cancel(self._search_job)
+            except Exception:
+                pass
+        try:
+            self._search_job = self.after(120, self._schedule_reorder)
+        except Exception:
+            self._search_job = None
+
+    def _schedule_reorder(self):
+        """Reordena como mucho una vez por ciclo del bucle de eventos."""
+        if self._reorder_pending:
+            return
+        self._reorder_pending = True
+        try:
+            self.after_idle(self._do_reorder)
+        except Exception:
+            self._reorder_pending = False
+
+    def _do_reorder(self):
+        self._reorder_pending = False
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+
+        tasks = self._ordered_tasks()
+        for task in tasks:
+            widget = self.task_widgets.get(task.id)
+            if widget is None:
+                continue
+            try:
+                widget["frame"].pack_forget()
+                if self._matches(task):
+                    widget["frame"].pack(fill="x", pady=6, padx=2)
+            except Exception:
+                continue
+        self._update_count()
+
+    def _ordered_tasks(self) -> list[Task]:
+        """Orden visible: activas, cola real, pausadas y terminadas."""
+        tasks = list(self.app.queue.tasks.values())
+        mode = self.order_menu.get()
+        if mode != "Orden de la cola":
+            reverse = mode == "Recientes primero"
+            return sorted(tasks, key=lambda t: (t.created_at, t.id),
+                          reverse=reverse)
+
+        pending_index = {
+            task_id: index
+            for index, task_id in enumerate(self.app.queue.pending_ids())
+        }
+
+        def key(task: Task):
+            if task.status in (Status.DOWNLOADING, Status.PROCESSING):
+                return (0, task.created_at)
+            if task.status == Status.QUEUED:
+                return (1, pending_index.get(task.id, float("inf")))
+            if task.status == Status.PAUSED:
+                return (2, task.created_at)
+            return (3, -task.created_at)
+
+        return sorted(tasks, key=key)
 
     def _show_details(self, task: Task):
         show_details(
@@ -622,5 +922,11 @@ class DownloadsView(ctk.CTkFrame):
         )
 
     def _update_count(self):
-        n = len(self.app.queue.tasks)
-        self.count_label.configure(text=f"{n} tarea{'s' if n != 1 else ''}")
+        tasks = list(self.app.queue.tasks.values())
+        total = len(tasks)
+        shown = sum(1 for task in tasks if self._matches(task))
+        if shown == total:
+            text = f"{total} tarea{'s' if total != 1 else ''}"
+        else:
+            text = f"{shown} de {total} tareas"
+        self.count_label.configure(text=text)
