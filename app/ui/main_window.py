@@ -161,7 +161,7 @@ class MainWindow(ctk.CTk):
         for key, label in items:
             item = ctk.CTkFrame(self.sidebar, fg_color="transparent")
             item.pack(fill="x", padx=12, pady=2)
-            bar = ctk.CTkFrame(item, width=3, fg_color="transparent",
+            bar = ctk.CTkFrame(item, width=3, height=24, fg_color="transparent",
                                corner_radius=2)
             bar.pack(side="left", fill="y", padx=(0, 5), pady=9)
             btn = ctk.CTkButton(

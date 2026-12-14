@@ -1,12 +1,12 @@
 {
-  "version": "2.5.0",
+  "version": "2.5.1",
   "channel": "stable",
-  "published_at": "2026-12-13T22:02:13+00:00",
-  "changelog": "- Rediseño visual completo de la interfaz, manteniendo la paleta cálida y las letras grandes.\n- Navegación lateral con acento en la vista activa, subtítulo y chip de versión.\n- Caja de motores con punto de estado (verde si están listos, ámbar si falta algo).\n- Cabeceras con subtítulo y contador tipo píldora en Descargas y Biblioteca.\n- Descargas: tarjeta de bienvenida, tarjetas con borde, punto de estado por tarea y botón Cancelar más claro.\n- Biblioteca: chip de formato por archivo, contador en la cabecera y estado vacío cuidado.\n- Ajustes: secciones en tarjetas con acento y textos revisados.\n- Perfiles: selección visual en la lista, perfil predeterminado marcado y diálogos propios de la app.\n- El contador de Descargas resalta cuando hay tareas activas.\n- Se conservan reintentos automáticos, límite de velocidad y acciones de la Biblioteca.",
+  "published_at": "2026-12-14T02:01:32+00:00",
+  "changelog": "- El buscador de Descargas y Biblioteca vuelve a mostrar su texto de ayuda cuando está vacío.\n- El filtrado se actualiza al escribir, sin necesidad de pulsar Enter.\n- El contador de Biblioteca muestra solo el número de archivos, sin la ruta completa.\n- Los nombres largos de perfil se abrevian con puntos suspensivos en la lista.\n- El editor de perfiles adapta sus campos al ancho de la ventana y deja de cortarse en ventanas pequeñas.\n- La barra de acento del menú lateral ya no deja huecos verticales.\n- Los estados de las descargas evitan textos duplicados y muestran el nombre del archivo al completar.",
   "downloads": {
     "windows-x64": {
-      "url": "https://github.com/Neffex010/musicaDL/releases/download/v2.5.0/MusicaDL-2.5.0.zip",
-      "sha256": "045808494bead6adebdc3cb3813c0b4edf9146c15130bc22a91a154c9b53df03"
+      "url": "https://github.com/Neffex010/musicaDL/releases/download/v2.5.1/MusicaDL-2.5.1.zip",
+      "sha256": "712b939221fb57a5d39aaff8966a6a0676417bd36b0cb39ae9b1fa187ec66f9e"
     }
   },
   "engines": {

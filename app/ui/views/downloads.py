@@ -118,14 +118,14 @@ class DownloadsView(ctk.CTkFrame):
         filters = ctk.CTkFrame(self, fg_color="transparent")
         filters.pack(fill="x", pady=(0, 8))
 
-        self.search_var = ctk.StringVar()
         self.search_entry = ctk.CTkEntry(
-            filters, textvariable=self.search_var,
+            filters,
             placeholder_text="Buscar por título o URL...",
             height=38, font=FONT,
         )
         self.search_entry.pack(side="left", fill="x", expand=True)
-        self.search_var.trace_add("write", lambda *_a: self._schedule_search())
+        self.search_entry.bind(
+            "<KeyRelease>", lambda _e: self._schedule_search())
 
         self.filter_menu = ctk.CTkOptionMenu(
             filters,
@@ -634,9 +634,9 @@ class DownloadsView(ctk.CTkFrame):
         if task.status == Status.DOWNLOADING:
             det = f"{task.progress:.1f}%"
             if task.speed:
-                det += f" - {task.speed}"
+                det += f"  ·  {task.speed}"
             if task.eta:
-                det += f" - ETA {task.eta}"
+                det += f"  ·  ETA {task.eta}"
             w["info"].configure(text=det, text_color=COLORS["text"])
             w["bar"].configure(progress_color=COLORS["primary"])
             w["status"].configure(text_color=COLORS["primary"])
@@ -645,11 +645,13 @@ class DownloadsView(ctk.CTkFrame):
             w["bar"].configure(progress_color=COLORS["warning"])
             w["status"].configure(text_color=COLORS["warning"])
         elif task.status == Status.DONE:
-            w["info"].configure(text="completado", text_color=COLORS["success"])
+            done = Path(task.output_path).name if task.output_path else "listo"
+            w["info"].configure(text=done, text_color=COLORS["success"])
             w["bar"].configure(progress_color=COLORS["success"])
             w["status"].configure(text_color=COLORS["success"])
         elif task.status == Status.ERROR:
-            w["info"].configure(text=f"error: {task.error[:60]}", text_color=COLORS["danger"])
+            w["info"].configure(text=task.error[:70],
+                                text_color=COLORS["danger"])
             w["bar"].configure(progress_color=COLORS["danger"])
             w["status"].configure(text_color=COLORS["danger"])
         elif task.status == Status.PAUSED:
@@ -668,10 +670,10 @@ class DownloadsView(ctk.CTkFrame):
             w["bar"].configure(progress_color=COLORS["warning"])
             w["status"].configure(text_color=COLORS["warning"])
         elif task.status == Status.CANCELLED:
-            w["info"].configure(text="cancelado", text_color=COLORS["text_dim"])
+            w["info"].configure(text="", text_color=COLORS["text_dim"])
             w["bar"].configure(progress_color=COLORS["text_dim"])
         elif task.status == Status.QUEUED:
-            w["info"].configure(text="en espera", text_color=COLORS["text_dim"])
+            w["info"].configure(text="", text_color=COLORS["text_dim"])
             w["bar"].configure(progress_color=COLORS["primary"])
             w["status"].configure(text_color=COLORS["text_dim"])
 
@@ -779,7 +781,7 @@ class DownloadsView(ctk.CTkFrame):
 
     # -------------------------------------------------------- busqueda/filtros
     def _matches(self, task: Task) -> bool:
-        query = self.search_var.get().strip().lower()
+        query = self.search_entry.get().strip().lower()
         if query:
             haystack = f"{task.title}\n{task.url}".lower()
             if query not in haystack:

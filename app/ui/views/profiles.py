@@ -89,6 +89,7 @@ class ProfilesView(ctk.CTkFrame):
         self.editor.grid(
             row=1, column=0, columnspan=3, sticky="nsew", padx=10, pady=(0, 10)
         )
+        self.editor.grid_columnconfigure(1, weight=1)
         right.rowconfigure(1, weight=1)
 
         self._list_buttons: dict[str, ctk.CTkButton] = {}
@@ -102,6 +103,8 @@ class ProfilesView(ctk.CTkFrame):
         for name in self.app.profile_store.list_names():
             is_default = name == default
             label = f"★  {name}" if is_default else name
+            if len(label) > 27:
+                label = label[:26].rstrip() + "…"
             btn = ctk.CTkButton(
                 self.list_frame,
                 text=label,
@@ -195,27 +198,27 @@ class ProfilesView(ctk.CTkFrame):
         ctk.CTkLabel(
             self.editor, text="Nombre:", font=FONT, text_color=COLORS["text"]
         ).grid(row=row, column=0, sticky="w", padx=8, pady=6)
-        self.e_name = ctk.CTkEntry(self.editor, font=FONT, width=400)
+        self.e_name = ctk.CTkEntry(self.editor, font=FONT, width=120)
         self.e_name.insert(0, p.name)
-        self.e_name.grid(row=row, column=1, sticky="w", padx=8, pady=6)
+        self.e_name.grid(row=row, column=1, sticky="ew", padx=8, pady=6)
         row += 1
 
         # Output dir
         ctk.CTkLabel(
             self.editor, text="Carpeta de salida:", font=FONT, text_color=COLORS["text"]
         ).grid(row=row, column=0, sticky="w", padx=8, pady=6)
-        self.e_out = ctk.CTkEntry(self.editor, font=FONT, width=400)
+        self.e_out = ctk.CTkEntry(self.editor, font=FONT, width=120)
         self.e_out.insert(0, p.output_dir)
-        self.e_out.grid(row=row, column=1, sticky="w", padx=8, pady=6)
+        self.e_out.grid(row=row, column=1, sticky="ew", padx=8, pady=6)
         row += 1
 
         # Plantilla
         ctk.CTkLabel(
             self.editor, text="Plantilla archivo:", font=FONT, text_color=COLORS["text"]
         ).grid(row=row, column=0, sticky="w", padx=8, pady=6)
-        self.e_tmpl = ctk.CTkEntry(self.editor, font=FONT, width=400)
+        self.e_tmpl = ctk.CTkEntry(self.editor, font=FONT, width=120)
         self.e_tmpl.insert(0, p.filename_template)
-        self.e_tmpl.grid(row=row, column=1, sticky="w", padx=8, pady=6)
+        self.e_tmpl.grid(row=row, column=1, sticky="ew", padx=8, pady=6)
         row += 1
 
         # Separador
@@ -331,9 +334,9 @@ class ProfilesView(ctk.CTkFrame):
         ctk.CTkLabel(
             self.editor, text="Proxy:", font=FONT, text_color=COLORS["text"]
         ).grid(row=row, column=0, sticky="w", padx=8, pady=6)
-        self.e_proxy = ctk.CTkEntry(self.editor, font=FONT, width=300)
+        self.e_proxy = ctk.CTkEntry(self.editor, font=FONT, width=120)
         self.e_proxy.insert(0, p.proxy)
-        self.e_proxy.grid(row=row, column=1, sticky="w", padx=8, pady=6)
+        self.e_proxy.grid(row=row, column=1, sticky="ew", padx=8, pady=6)
         row += 1
 
         ctk.CTkLabel(
@@ -384,13 +387,13 @@ class ProfilesView(ctk.CTkFrame):
 
         ctk.CTkLabel(
             self.editor,
-            text="Args extra (separados por espacio):",
+            text="Args extra (por espacio):",
             font=FONT,
             text_color=COLORS["text"],
         ).grid(row=row, column=0, sticky="w", padx=8, pady=6)
-        self.e_extra = ctk.CTkEntry(self.editor, font=FONT, width=400)
+        self.e_extra = ctk.CTkEntry(self.editor, font=FONT, width=120)
         self.e_extra.insert(0, " ".join(p.extra_args))
-        self.e_extra.grid(row=row, column=1, sticky="w", padx=8, pady=6)
+        self.e_extra.grid(row=row, column=1, sticky="ew", padx=8, pady=6)
         row += 1
 
         # Botones

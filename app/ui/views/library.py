@@ -82,14 +82,14 @@ class LibraryView(ctk.CTkFrame):
         filters = ctk.CTkFrame(self, fg_color="transparent")
         filters.pack(fill="x", pady=(0, 10))
 
-        self.search_var = ctk.StringVar()
         self.search_entry = ctk.CTkEntry(
-            filters, textvariable=self.search_var,
+            filters,
             placeholder_text="Buscar por nombre...",
             height=38, font=FONT,
         )
         self.search_entry.pack(side="left", fill="x", expand=True)
-        self.search_var.trace_add("write", lambda *_a: self._schedule_filter())
+        self.search_entry.bind(
+            "<KeyRelease>", lambda _e: self._schedule_filter())
 
         self.sort_menu = ctk.CTkOptionMenu(
             filters, values=list(SORT_MODES), width=190, height=38,
@@ -196,7 +196,7 @@ class LibraryView(ctk.CTkFrame):
         for w in self.list_frame.winfo_children():
             w.destroy()
 
-        query = self.search_var.get().strip().lower()
+        query = self.search_entry.get().strip().lower()
         entries = [
             e for e in self._entries
             if not query or query in e[0].name.lower()
@@ -221,9 +221,9 @@ class LibraryView(ctk.CTkFrame):
             return
 
         if query or len(entries) != total:
-            count = f"{len(entries)} de {total} archivo(s) en {self._last_path}"
+            count = f"{len(entries)} de {total} archivo(s)"
         else:
-            count = f"{total} archivo(s) en {self._last_path}"
+            count = f"{total} archivo(s)"
         self.count_label.configure(text=count)
         self._render(entries, 0, view_id)
 
